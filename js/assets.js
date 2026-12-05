@@ -5,6 +5,7 @@ const ASSETS = {
   peon: 'assets/peon.png',
   footman: 'assets/footman.png',
   archer: 'assets/archer.png',
+  knight: 'assets/knight.png',
   missiles: 'assets/missiles.png',
   icons: 'assets/icons.png',
   mines: 'assets/mines.png',

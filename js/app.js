@@ -17,7 +17,8 @@
   const RES_ICON = { gold: [0, 0, 27, 15], wood: [0, 20, 28, 18] };
 
   // ---------- interface texture (brown cracked rock, tileable, see assets/ui-texture.png) ----------
-  document.documentElement.style.setProperty('--tex', `url(${ASSETS.uitex})`);
+  // absolute URL: a relative one would be resolved from css/ (the stylesheet that uses the variable)
+  document.documentElement.style.setProperty("--tex", `url("${new URL(ASSETS.uitex, location.href).href}")`);
 
   // ---------- DOM ----------
   const $ = s => document.querySelector(s);
