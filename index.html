@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#2b190b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Tides of Peons — prototype</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!--BODY-->
+  <header id="topbar" class="wc-bar">
+    <button id="menuBtn" class="wc-btn" aria-label="Menu">Menu</button>
+    <button id="pauseBtn" class="wc-btn" aria-label="Pause" aria-pressed="false"><span class="pause-icon">❚❚</span><span class="pause-txt"> Pause</span></button>
+    <div class="hud" aria-label="Resources">
+      <span class="res"><canvas id="goldIcon" class="res-icon"></canvas><b id="goldVal">0</b></span>
+      <span class="res"><canvas id="woodIcon" class="res-icon"></canvas><b id="woodVal">0</b></span>
+      <span class="res food"><canvas id="foodIcon" class="res-icon food-icon"></canvas><b id="foodVal">0/0</b></span>
+    </div>
+    <button id="installBtn" class="wc-btn" hidden aria-label="Install the app">Install</button>
+    <button id="newWorldBtn" class="wc-btn" aria-label="New world">↻<span> New World</span></button>
+  </header>
+
+  <main id="stage" class="wc-inset">
+    <canvas id="view"></canvas>
+
+    <div id="groups" class="groups" aria-label="Groups"></div>
+    <div id="groupMenu" class="group-menu wc-box"></div>
+
+    <div id="modeHint" class="mode-hint wc-box">
+      <span id="modeText">Choose a destination</span>
+      <button id="confirmMode" class="wc-btn ok" aria-label="Confirm" hidden>✓</button>
+      <button id="cancelMode" class="wc-btn" aria-label="Cancel">✕</button>
+    </div>
+
+    <div id="toast" class="toast wc-box"></div>
+    <div id="alerts" class="alerts" aria-live="polite"></div>
+    <div id="pauseOverlay" class="pause-overlay"><span>Paused</span></div>
+
+    <div id="endScreen" class="end-screen">
+      <div class="end-card wc-box">
+        <h2 id="endTitle">Victory!</h2>
+        <p id="endText"></p>
+        <table id="endStats" class="end-stats"></table>
+        <button id="endNew" class="wc-btn primary">New World</button>
+        <button id="endStay" class="wc-btn">Keep watching</button>
+      </div>
+    </div>
+
+    <div id="loading" class="loading"><div class="spinner"></div><span>Generating world…</span></div>
+  </main>
+
+  <div id="miniWrap" class="wc-inset"><canvas id="minimap" width="160" height="160"></canvas></div>
+
+  <footer id="panel" class="wc-bar">
+    <div class="info wc-inset">
+      <div class="empty-state">
+        <div id="quick" class="quick" aria-label="Quick access"></div>
+        <div class="hint">Tap a unit · long-press then drag to select several · drag to scroll · pinch to zoom</div>
+      </div>
+      <div class="sel-info">
+        <div class="portrait-box">
+          <div id="portrait" class="icon-ph big">—</div>
+          <div class="hp"><div id="selHp" class="hp-fill"></div></div>
+          <div id="selHpTxt" class="hp-txt"></div>
+          <div id="manaBar" class="mana" hidden><div id="selMana" class="mana-fill"></div></div>
+        </div>
+        <div class="sel-text">
+          <div id="selName" class="sel-name"></div>
+          <div id="selStatus" class="sel-status"></div>
+          <div id="selStats" class="sel-stats"></div>
+          <div id="progress" class="progress" hidden>
+            <span class="prog-label">Training:</span>
+            <div class="icon-ph">—</div>
+            <div class="wc-progress"><i></i><span>0% Complete</span></div>
+          </div>
+          <div id="queue" class="queue" hidden></div>
+        </div>
+      </div>
+      <div id="selList" class="sel-list"></div>
+    </div>
+    <div id="commands" class="commands"></div>
+  </footer>
+
+  <div id="scrim" class="scrim"></div>
+  <aside id="drawer" class="drawer wc-bar" aria-label="Settings">
+    <header>
+      <h2>Menu</h2>
+      <button id="closeDrawer" class="wc-btn" aria-label="Close">✕</button>
+    </header>
+    <div class="wc-inset drawer-body">
+    <section class="game-box">
+      <b>Game</b>
+      <div class="row"><button id="saveFileBtn" class="wc-btn">Save to file</button><button id="loadFileBtn" class="wc-btn">Load from file</button></div>
+      <input id="loadFile" type="file" accept=".json,application/json" hidden>
+      <div id="slots" class="slots"></div>
+    </section>
+    <b class="section-title">New world</b>
+    <label class="field">
+      <span>Map size <b id="optSizeVal"></b></span>
+      <select id="optSize"><option value="32">32 × 32</option><option value="64" selected>64 × 64</option><option value="96">96 × 96</option></select>
+    </label>
+    <label class="field">
+      <span>Forest density <b id="optForestVal"></b></span>
+      <input id="optForest" type="range" min="0.15" max="0.65" step="0.01" value="0.42">
+    </label>
+    <label class="field">
+      <span>Dirt <b id="optDirtVal"></b></span>
+      <input id="optDirt" type="range" min="0" max="0.3" step="0.01" value="0.14">
+    </label>
+    <label class="field">
+      <span>Starting peasants <b id="optPeonsVal"></b></span>
+      <input id="optPeons" type="range" min="1" max="12" step="1" value="1">
+    </label>
+    <label class="field">
+      <span>Gold mines <b id="optMinesVal"></b></span>
+      <input id="optMines" type="range" min="2" max="10" step="1" value="5">
+    </label>
+    <label class="field">
+      <span>Opponent</span>
+      <select id="optEnemy">
+        <option value="scripted" selected>AI (attacks in waves)</option>
+        <option value="passive">Passive AI (gathers only)</option>
+        <option value="none">None</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>Fog of war</span>
+      <select id="optFog">
+        <option value="on" selected>On (unexplored areas black)</option>
+        <option value="explored">Map revealed, fog on</option>
+        <option value="off">Off</option>
+      </select>
+    </label>
+    <label class="field check">
+      <input id="optMini" type="checkbox" checked><span>Show minimap</span>
+    </label>
+    <button id="genBtn" class="wc-btn primary">Generate a new world</button>
+    <div id="worldInfo" class="world-info">—</div>
+    <div class="ai-box"><b>AI status</b><span id="aiDebug">—</span></div>
+    <p class="about">
+      <b>How to play</b><br>
+      Gold: select a peasant → Harvest → tap a gold mine. Lumber: Harvest → tap a forest. They keep going back and forth on their own.<br>
+      Build: peasant → Build → building → tap the site, then ✓. No building on dirt.<br>
+      Town Hall → Peasant, Barracks → Footman. Rally: where new units go (a gold mine or a forest sends new peasants straight to work).<br>
+      Attack: tap a unit or a building (even your own). In Move mode, tapping an enemy attacks it.<br>
+      Several units: long-press then drag (finger) or left-drag (mouse). Groups: tap an empty slot on the left to store the selection, tap it again to recall it; long-press for replace / add / clear.<br>
+      Desktop: right click = order; right or middle drag, arrows, WASD/ZQSD or the screen edge = scroll; 1–5 = groups, Ctrl+1–5 = store, Esc = deselect.<br>
+      Food: every unit eats 1; Town Hall +1, Farm +4.<br>
+      Terrain: noise layout + Wave Function Collapse on the original tiles (edges matched pixel by pixel). Pathfinding: A* on the grid, 8 directions, re-planned at every tile.
+    </p>
+    </div>
+  </aside>
+  <!--/BODY-->
+
+  <script src="js/assets.js"></script>
+  <script src="js/rules.js"></script>
+  <script src="js/teams.js"></script>
+  <script src="js/tiledata.js"></script>
+  <script src="js/worldgen.js"></script>
+  <script src="js/unitframes.js"></script>
+  <script src="js/units.js"></script>
+  <script src="js/buildings.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('service-worker.js').catch(() => {}));
+    }
+  </script>
+</body>
+</html>
