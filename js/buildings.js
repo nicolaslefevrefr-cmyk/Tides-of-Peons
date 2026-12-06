@@ -211,7 +211,7 @@ function placeBuildings(world, rnd, nMines, players, gen) {
   }
   // reserves: multiples of 2 500 like the original maps
   const R = RULES.mineReserve;
-  for (const m of mines) { m.gold = R.step * (4 + Math.floor(rnd() * 5)); m.maxGold = m.gold; } // 10 000 - 20 000
+  for (const m of mines) { m.gold = R.step * (8 + Math.floor(rnd() * 9)); m.maxGold = m.gold; } // 20 000 - 40 000
   world.computeComponents();
   return halls;
 }

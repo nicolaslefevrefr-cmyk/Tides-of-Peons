@@ -1,4 +1,4 @@
-const VERSION = '16'; // keep in step with APP_VERSION in index.html
+const VERSION = '17'; // keep in step with APP_VERSION in index.html
 const CACHE = 'peons-v' + VERSION;
 const SHELL = ['./', 'index.html', 'css/style.css', 'js/assets.js', 'js/rules.js', 'js/tiledata.js', 'js/worldgen.js', 'js/unitframes.js', 'js/units.js', 'js/teams.js', 'js/ai.js', 'js/buildings.js', 'js/app.js',
   'assets/terrain.png', 'assets/peon.png', 'assets/footman.png', 'assets/archer.png', 'assets/knight.png', 'assets/missiles.png', 'assets/icons.png', 'assets/mines.png', 'assets/buildings.png', 'assets/resources.png', 'assets/ui-texture.png', 'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png'];

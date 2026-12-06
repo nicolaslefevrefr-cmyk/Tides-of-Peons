@@ -9,20 +9,23 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="css/style.css?v=16">
+  <link rel="stylesheet" href="css/style.css?v=17">
 </head>
 <body>
   <!--BODY-->
   <header id="topbar" class="wc-bar">
-    <button id="menuBtn" class="wc-btn" aria-label="Menu">Menu</button>
+ <div class="tools">
+    <button id="saveBtn" class="wc-btn icon-btn" aria-label="Save" title="Save"><svg viewBox="0 0 20 20"><path d="M3 3h11l3 3v11H3z M6 3v5h7V3 M6 17v-5h8v5"/></svg></button>
+    <button id="loadBtn" class="wc-btn icon-btn" aria-label="Load" title="Load"><svg viewBox="0 0 20 20"><path d="M2 6h6l2 2h8v9H2z M2 6V4h6"/></svg></button>
+    <button id="optionsBtn" class="wc-btn icon-btn" aria-label="Options" title="Options"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3"/><path d="M10 1.5v3 M10 15.5v3 M1.5 10h3 M15.5 10h3 M4 4l2.1 2.1 M13.9 13.9L16 16 M4 16l2.1-2.1 M13.9 6.1L16 4"/></svg></button>
     <button id="pauseBtn" class="wc-btn" aria-label="Pause" aria-pressed="false"><span class="pause-icon">❚❚</span><span class="pause-txt"> Pause</span></button>
+    </div>
     <div class="hud" aria-label="Resources">
       <span class="res"><canvas id="goldIcon" class="res-icon"></canvas><b id="goldVal">0</b></span>
       <span class="res"><canvas id="woodIcon" class="res-icon"></canvas><b id="woodVal">0</b></span>
       <span class="res food"><canvas id="foodIcon" class="res-icon food-icon"></canvas><b id="foodVal">0/0</b></span>
     </div>
-    <button id="installBtn" class="wc-btn" hidden aria-label="Install the app">Install</button>
-    <button id="newWorldBtn" class="wc-btn" aria-label="New world">↻<span> New World</span></button>
+    <button id="installBtn" class="wc-btn icon-btn" hidden aria-label="Install the app" title="Install the app"><svg viewBox="0 0 20 20"><path d="M10 2v10 M6 8l4 4 4-4 M3 14v3h14v-3"/></svg></button>
   </header>
 
   <main id="stage" class="wc-inset">
@@ -46,7 +49,7 @@
         <h2 id="endTitle">Victory!</h2>
         <p id="endText"></p>
         <table id="endStats" class="end-stats"></table>
-        <button id="endNew" class="wc-btn primary">New World</button>
+        <button id="endNew" class="wc-btn primary">Main menu</button>
         <button id="endStay" class="wc-btn">Keep watching</button>
       </div>
     </div>
@@ -87,62 +90,27 @@
   </footer>
 
   <div id="scrim" class="scrim"></div>
-  <aside id="drawer" class="drawer wc-bar" aria-label="Settings">
+  <aside id="drawer" class="drawer wc-bar" aria-label="Game menu">
     <header>
-      <h2>Menu</h2>
+      <h2 id="drawerTitle">Options</h2>
       <button id="closeDrawer" class="wc-btn" aria-label="Close">✕</button>
     </header>
     <div class="wc-inset drawer-body">
-    <section class="game-box">
-      <b>Game</b>
-      <div class="row"><button id="saveFileBtn" class="wc-btn">Save to file</button><button id="loadFileBtn" class="wc-btn">Load from file</button></div>
-      <input id="loadFile" type="file" accept=".json,application/json" hidden>
-      <div id="slots" class="slots"></div>
+    <section class="pane" data-pane="save">
+      <div id="saveSlots" class="slots"></div>
+      <button id="saveFileBtn" class="wc-btn">Save to a file</button>
     </section>
-    <b class="section-title">New world</b>
-    <label class="field">
-      <span>Map size <b id="optSizeVal"></b></span>
-      <select id="optSize"><option value="32">32 × 32</option><option value="64" selected>64 × 64</option><option value="96">96 × 96</option></select>
-    </label>
-    <label class="field">
-      <span>Forest density <b id="optForestVal"></b></span>
-      <input id="optForest" type="range" min="0.15" max="0.65" step="0.01" value="0.42">
-    </label>
-    <label class="field">
-      <span>Dirt <b id="optDirtVal"></b></span>
-      <input id="optDirt" type="range" min="0" max="0.3" step="0.01" value="0.14">
-    </label>
-    <label class="field">
-      <span>Starting peasants <b id="optPeonsVal"></b></span>
-      <input id="optPeons" type="range" min="1" max="12" step="1" value="1">
-    </label>
-    <label class="field">
-      <span>Gold mines <b id="optMinesVal"></b></span>
-      <input id="optMines" type="range" min="2" max="10" step="1" value="5">
-    </label>
-    <label class="field">
-      <span>Opponent</span>
-      <select id="optEnemy">
-        <option value="scripted" selected>AI (attacks in waves)</option>
-        <option value="passive">Passive AI (gathers only)</option>
-        <option value="none">None</option>
-      </select>
-    </label>
-    <label class="field">
-      <span>Fog of war</span>
-      <select id="optFog">
-        <option value="on" selected>On (unexplored areas black)</option>
-        <option value="explored">Map revealed, fog on</option>
-        <option value="off">Off</option>
-      </select>
-    </label>
-    <label class="field check">
-      <input id="optMini" type="checkbox" checked><span>Show minimap</span>
-    </label>
-    <button id="genBtn" class="wc-btn primary">Generate a new world</button>
-    <div id="worldInfo" class="world-info">—</div>
-    <div class="ai-box"><b>AI status</b><span id="aiDebug">—</span></div>
-    <p class="version">Version 16</p>
+    <section class="pane" data-pane="load">
+      <div id="loadSlots" class="slots"></div>
+      <button class="wc-btn load-file-btn">Load from a file</button>
+    </section>
+    <section class="pane" data-pane="options">
+      <label class="field check"><input id="optMini" type="checkbox" checked><span>Show minimap</span></label>
+      <button id="installOpt" class="wc-btn" hidden>Install the app</button>
+      <button id="mainMenuBtn" class="wc-btn">Quit to main menu</button>
+      <div id="worldInfo" class="world-info">—</div>
+      <div class="ai-box"><b>AI status</b><span id="aiDebug">—</span></div>
+      <p class="version">Version 17</p>
     <p class="about">
       <b>How to play</b><br>
       Gold: select a peasant → Harvest → tap a gold mine. Lumber: Harvest → tap a forest. They keep going back and forth on their own.<br>
@@ -154,22 +122,68 @@
       Food: every unit eats 1; Town Hall +1, Farm +4.<br>
       Terrain: noise layout + Wave Function Collapse on the original tiles (edges matched pixel by pixel). Pathfinding: A* on the grid, 8 directions, re-planned at every tile.
     </p>
+    </section>
     </div>
   </aside>
+  <input id="loadFile" type="file" accept=".json,application/json" hidden>
+
+  <!-- main menu (shown at launch) -->
+  <div id="startScreen" class="start-screen show">
+    <div class="start-card wc-bar">
+      <h1>Tides of Peons</h1>
+      <p class="tagline">A small Warcraft II tribute</p>
+      <div class="start-view" data-view="main">
+        <button class="wc-btn primary big" data-go="new">New game</button>
+        <button class="wc-btn big" data-go="load">Load game</button>
+      </div>
+      <div class="start-view" data-view="new" hidden>
+        <b class="section-title">Difficulty</b>
+        <div class="seg" id="diffSeg" role="radiogroup">
+          <button class="wc-btn" data-diff="easy">Easy</button>
+          <button class="wc-btn" data-diff="medium">Medium</button>
+          <button class="wc-btn" data-diff="hard">Hard</button>
+        </div>
+        <p id="diffText" class="diff-text"></p>
+        <details class="settings wc-inset">
+          <summary>Settings</summary>
+          <div class="settings-body">
+            <label class="field"><span>Map size <b id="optSizeVal"></b></span>
+              <select id="optSize"><option value="32">32 × 32</option><option value="64" selected>64 × 64</option><option value="96">96 × 96</option></select></label>
+            <label class="field"><span>Forest density <b id="optForestVal"></b></span><input id="optForest" type="range" min="0.15" max="0.65" step="0.01" value="0.42"></label>
+            <label class="field"><span>Dirt <b id="optDirtVal"></b></span><input id="optDirt" type="range" min="0" max="0.3" step="0.01" value="0.14"></label>
+            <label class="field"><span>Starting peasants <b id="optPeonsVal"></b></span><input id="optPeons" type="range" min="1" max="12" step="1" value="1"></label>
+            <label class="field"><span>Gold mines <b id="optMinesVal"></b></span><input id="optMines" type="range" min="2" max="10" step="1" value="5"></label>
+            <label class="field"><span>Opponent</span>
+              <select id="optEnemy"><option value="ai" selected>Computer</option><option value="passive">Passive (gathers only)</option><option value="none">None</option></select></label>
+            <label class="field"><span>Fog of war</span>
+              <select id="optFog"><option value="on" selected>On (unexplored areas black)</option><option value="explored">Map revealed, fog on</option><option value="off">Off</option></select></label>
+          </div>
+        </details>
+        <button id="startBtn" class="wc-btn primary big">Start</button>
+        <button class="wc-btn" data-go="main">Back</button>
+      </div>
+      <div class="start-view" data-view="load" hidden>
+        <div id="startSlots" class="slots"></div>
+        <button class="wc-btn load-file-btn">Load from a file</button>
+        <button class="wc-btn" data-go="main">Back</button>
+      </div>
+      <p class="version">Version 17</p>
+    </div>
+  </div>
   <!--/BODY-->
 
-  <script src="js/assets.js?v=16"></script>
-  <script src="js/rules.js?v=16"></script>
-  <script src="js/teams.js?v=16"></script>
-  <script src="js/tiledata.js?v=16"></script>
-  <script src="js/worldgen.js?v=16"></script>
-  <script src="js/unitframes.js?v=16"></script>
-  <script src="js/units.js?v=16"></script>
-  <script src="js/buildings.js?v=16"></script>
-  <script src="js/ai.js?v=16"></script>
-  <script src="js/app.js?v=16"></script>
+  <script src="js/assets.js?v=17"></script>
+  <script src="js/rules.js?v=17"></script>
+  <script src="js/teams.js?v=17"></script>
+  <script src="js/tiledata.js?v=17"></script>
+  <script src="js/worldgen.js?v=17"></script>
+  <script src="js/unitframes.js?v=17"></script>
+  <script src="js/units.js?v=17"></script>
+  <script src="js/buildings.js?v=17"></script>
+  <script src="js/ai.js?v=17"></script>
+  <script src="js/app.js?v=17"></script>
   <script>
-    window.APP_VERSION = '16';
+    window.APP_VERSION = '17';
     // always run the latest version: the service worker is never taken from the HTTP cache,
     // is checked at every visit, and the page reloads once when a new version takes over
     if ('serviceWorker' in navigator) {

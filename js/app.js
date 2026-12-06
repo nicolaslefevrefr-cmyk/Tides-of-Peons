@@ -29,7 +29,7 @@
   const hint = $('#modeHint');
 
   // ---------- settings ----------
-  const settings = { size: 64, forest: 0.42, dirt: 0.14, peons: 1, mines: 5, minimap: true, enemy: 'scripted', fog: 'on' };
+  const settings = { size: 64, forest: 0.42, dirt: 0.14, peons: 1, mines: 5, minimap: true, enemy: 'ai', fog: 'on', difficulty: 'medium' };
   const START_GOLD = 2000, START_WOOD = 1000;
 
   // ---------- world ----------
@@ -91,6 +91,8 @@
     }
     // something of ours is hit by an enemy (one warning per area every 20 s)
     underAttack(victim, from) {
+      // computer players learn where the hits come from (even from out of sight)
+      if (victim.owner && victim.owner.ai && victim.owner.ai.onAttacked && from) victim.owner.ai.onAttacked(victim, from);
       if (victim.owner !== this.me || !from || !from.owner || !victim.owner.hostile(from.owner)) return;
       const x = victim.cx ?? victim.x, y = victim.cy ?? victim.y;
       const what = victim instanceof Unit ? (victim.def.worker ? 'Peasants' : 'Our troops') : `${victim.name}`;
@@ -548,7 +550,7 @@
           const foe = world.players[1];
           spawnPeons(halls[1], settings.peons, foe);
           const AIc = AI_TYPES[settings.enemy];
-          if (AIc) foe.ai = new AIc(world, foe, {});
+          if (AIc) foe.ai = new AIc(world, foe, { level: settings.difficulty });
         }
         gameOver = false; $('#endScreen').classList.remove('show');
         if (!pausedByMenu) setPaused(false);
@@ -1444,6 +1446,7 @@
       progBox.querySelector('.wc-progress span').textContent = `${Math.floor(prog.p * 100)}% Complete`;
     }
     renderQueue(e);
+    $('#panel').classList.toggle('busy', !!prog);
     const key = [e.name, e.status(), bar === null ? '' : bar.toFixed(2), barTxt, stats.join(';')].join('|');
     if (key === panelKey) return;
     panelKey = key;
@@ -1900,7 +1903,7 @@
       $('#endScreen').classList.add('show');
     }
   }
-  $('#endNew').addEventListener('click', () => { $('#endScreen').classList.remove('show'); newWorld(); });
+  $('#endNew').addEventListener('click', () => { $('#endScreen').classList.remove('show'); showStart(); });
   $('#endStay').addEventListener('click', () => $('#endScreen').classList.remove('show'));
 
   // AI state, shown in the settings drawer (useful while developing the AI)
@@ -1938,7 +1941,7 @@
       settings: { ...settings }, W: w.W, H: w.H, seed: w.seed, time: w.time, counts: w.counts,
       map: Array.from(w.map).join(','),
       players: w.players.map(p => ({ name: p.name, team: p.team, human: p.human, gold: p.gold, wood: p.wood, defeated: p.defeated, stats: p.stats, researched: p.researched || {},
-        ai: p.ai ? { type: Object.keys(AI_TYPES).find(k => p.ai instanceof AI_TYPES[k] && p.ai.constructor === AI_TYPES[k]), state: p.ai.save ? p.ai.save() : null } : null })),
+        ai: p.ai ? { type: p.ai instanceof StrategicAI ? 'ai' : 'passive', state: p.ai.save ? p.ai.save() : null } : null })),
       buildings: w.buildings.filter(b => !b.removed).map(b => ({ id: b.id, type: b.type, tx: b.tx, ty: b.ty, owner: b.owner ? b.owner.id : null,
         hp: b.hp, built: b.built, progress: b.progress, queue: b.queue, trainT: b.trainT, upgrading: b.upgrading, researching: b.researching, gold: b.gold, maxGold: b.maxGold, inForest: !!b.inForest,
         rally: !b.rally ? null : b.rally.kind === 'mine' ? { kind: 'mine', mine: b.rally.mine.id } : { kind: b.rally.kind, tile: b.rally.tile } })),
@@ -2009,8 +2012,8 @@
     }
     d.players.forEach((p, i) => {
       if (!p.ai || !AI_TYPES[p.ai.type]) return;
-      const P = w.players[i]; P.ai = new AI_TYPES[p.ai.type](w, P, {});
-      if (p.ai.state && P.ai.load) P.ai.load(p.ai.state, id => U.get(id));
+      const P = w.players[i]; P.ai = new AI_TYPES[p.ai.type](w, P, { level: p.ai.state && p.ai.state.level });
+      if (p.ai.state && P.ai.load) P.ai.load(p.ai.state, id => U.get(id), id => B.get(id));
     });
     w.decals = d.decals || [];
     // install
@@ -2046,30 +2049,37 @@
   $('#loadFile').addEventListener('change', e => {
     const f = e.target.files[0]; if (!f) return;
     const r = new FileReader();
-    r.onload = () => { try { deserialize(JSON.parse(r.result)); toast('Game loaded'); openDrawer(false); } catch (err) { toast('Load failed: ' + err.message); } };
+    r.onload = () => { try { deserialize(JSON.parse(r.result)); toast('Game loaded'); afterLoad(); } catch (err) { toast('Load failed: ' + err.message); } };
     r.readAsText(f); e.target.value = '';
   });
   $('#saveFileBtn').addEventListener('click', saveToFile);
-  $('#loadFileBtn').addEventListener('click', () => $('#loadFile').click());
+  for (const b of document.querySelectorAll('.load-file-btn')) b.addEventListener('click', () => $('#loadFile').click());
 
   function readSlot(k) { try { return JSON.parse(localStorage.getItem(SAVE_KEY + k)); } catch (e) { return null; } }
+  // save / load slots, shown in the Save pane (save), the Load pane and the main menu (load)
+  function storageOk() { try { localStorage.getItem('x'); return true; } catch (e) { return false; } }
   function renderSlots() {
-    let ok = true; try { localStorage.getItem('x'); } catch (e) { ok = false; }
-    $('#slots').innerHTML = !ok ? '<div class="hint">Browser storage is not available here: use the file buttons.</div>'
-      : Array.from({ length: SLOTS }, (_, k) => {
-        const s = readSlot(k);
-        const when = s ? new Date(s.data.date).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Empty';
-        return `<div class="slot"><span>Slot ${k + 1} <small>${when}</small></span>
-          <button class="wc-btn" data-save="${k}">Save</button><button class="wc-btn" data-load="${k}" ${s ? '' : 'disabled'}>Load</button></div>`;
-      }).join('');
+    for (const [id, kind] of [['saveSlots', 'save'], ['loadSlots', 'load'], ['startSlots', 'load']]) {
+      const box = $('#' + id); if (!box) continue;
+      box.innerHTML = !storageOk() ? '<div class="hint">Browser storage is not available here: use the file buttons.</div>'
+        : Array.from({ length: SLOTS }, (_, k) => {
+          const s = readSlot(k);
+          const when = s ? new Date(s.data.date).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Empty';
+          const btn = kind === 'save' ? `<button class="wc-btn" data-save="${k}" ${world ? '' : 'disabled'}>Save</button>`
+            : `<button class="wc-btn" data-load="${k}" ${s ? '' : 'disabled'}>Load</button>`;
+          return `<div class="slot"><span>Slot ${k + 1} <small>${when}</small></span>${btn}</div>`;
+        }).join('');
+    }
   }
-  $('#slots').addEventListener('click', e => {
+  function onSlotClick(e) {
     const sv = e.target.closest('[data-save]'), ld = e.target.closest('[data-load]');
     try {
       if (sv) { localStorage.setItem(SAVE_KEY + sv.dataset.save, JSON.stringify({ data: serialize() })); toast(`Saved in slot ${+sv.dataset.save + 1}`); renderSlots(); }
-      if (ld) { const s = readSlot(ld.dataset.load); deserialize(s.data); toast(`Slot ${+ld.dataset.load + 1} loaded`); openDrawer(false); }
+      if (ld) { const s = readSlot(ld.dataset.load); deserialize(s.data); toast(`Slot ${+ld.dataset.load + 1} loaded`); afterLoad(); }
     } catch (err) { toast((sv ? 'Save' : 'Load') + ' failed: ' + err.message); }
-  });
+  }
+  for (const id of ['saveSlots', 'loadSlots', 'startSlots']) $('#' + id).addEventListener('click', onSlotClick);
+  function afterLoad() { openDrawer(false); hideStart(); pausedByMenu = false; setPaused(false); }
 
   // ---------- loop ----------
   let last = performance.now();
@@ -2110,17 +2120,47 @@
   const drawer = $('#drawer'), scrim = $('#scrim');
   // the game pauses while the menu is open (like the original)
   let pausedByMenu = false;
-  const openDrawer = o => {
+  // the drawer shows one pane: save, load or options
+  const PANE_TITLES = { save: 'Save game', load: 'Load game', options: 'Options' };
+  const openDrawer = (o, pane) => {
+    if (o && pane) {
+      $('#drawerTitle').textContent = PANE_TITLES[pane];
+      for (const p of drawer.querySelectorAll('.pane')) p.classList.toggle('show', p.dataset.pane === pane);
+    }
     drawer.classList.toggle('open', o); scrim.classList.toggle('show', o);
     if (o && !paused) { pausedByMenu = true; setPaused(true); }
     if (!o && pausedByMenu) { pausedByMenu = false; setPaused(false); }
     if (o) renderSlots();
   };
-  $('#menuBtn').addEventListener('click', () => openDrawer(true));
+  $('#saveBtn').addEventListener('click', () => openDrawer(true, 'save'));
+  $('#loadBtn').addEventListener('click', () => openDrawer(true, 'load'));
+  $('#optionsBtn').addEventListener('click', () => openDrawer(true, 'options'));
   $('#closeDrawer').addEventListener('click', () => openDrawer(false));
   scrim.addEventListener('click', () => openDrawer(false));
-  $('#newWorldBtn').addEventListener('click', newWorld);
-  $('#genBtn').addEventListener('click', () => { openDrawer(false); newWorld(); });
+  $('#mainMenuBtn').addEventListener('click', () => { openDrawer(false); showStart(); });
+
+  // ---------- main menu ----------
+  const startScreen = $('#startScreen');
+  const DIFF_TEXT = {
+    easy: 'Slow to react, one barracks, small late attacks. Good to learn the game.',
+    medium: 'Scouts, builds a tower, focuses its attacks, regroups and retreats when beaten.',
+    hard: 'Fast economy, expands, larger waves with knights, healing and cannon towers.',
+  };
+  function showView(v) { for (const el of startScreen.querySelectorAll('.start-view')) el.hidden = el.dataset.view !== v; if (v === 'load') renderSlots(); }
+  function setDiff(d) {
+    settings.difficulty = d;
+    for (const b of startScreen.querySelectorAll('[data-diff]')) b.classList.toggle('on', b.dataset.diff === d);
+    $('#diffText').textContent = DIFF_TEXT[d];
+  }
+  function showStart() { showView('main'); startScreen.classList.add('show'); if (world && !paused) setPaused(true); }
+  function hideStart() { startScreen.classList.remove('show'); }
+  startScreen.addEventListener('click', e => {
+    const go = e.target.closest('[data-go]'), d = e.target.closest('[data-diff]');
+    if (go) showView(go.dataset.go);
+    if (d) setDiff(d.dataset.diff);
+  });
+  $('#startBtn').addEventListener('click', () => { hideStart(); pausedByMenu = false; newWorld(); });
+  setDiff(settings.difficulty);
 
   const bind = (id, key, fmt, parse) => {
     const el = $('#' + id), out = $('#' + id + 'Val');
@@ -2139,12 +2179,14 @@
   // ---------- PWA install button (only fires when a manifest + SW are present) ----------
   let deferredPrompt = null;
   const installBtn = $('#installBtn');
-  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; installBtn.hidden = false; });
-  installBtn.addEventListener('click', async () => {
+  const installOpt = $('#installOpt');
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; installBtn.hidden = false; installOpt.hidden = false; });
+  async function install() {
     if (!deferredPrompt) return;
-    deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null; installBtn.hidden = true;
-  });
-  window.addEventListener('appinstalled', () => (installBtn.hidden = true));
+    deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null; installBtn.hidden = installOpt.hidden = true;
+  }
+  installBtn.addEventListener('click', install); installOpt.addEventListener('click', install);
+  window.addEventListener('appinstalled', () => (installBtn.hidden = installOpt.hidden = true));
 
   // debug handle (console): __game.world, __game.cam
   window.__game = { serialize: () => serialize(), deserialize: d => deserialize(d), get paused() { return paused; }, setPaused: p => setPaused(p), get world() { return world; }, cam, sim, get selected() { return selected; }, get selection() { return selection; }, get groups() { return groups; }, select: e => select(e), setSelection: l => setSelection(l), fogAlpha: i => fog.alpha[i] };
@@ -2152,6 +2194,6 @@
   // ---------- start ----------
   loaded.then(() => {
     drawResIcon($('#goldIcon'), 'gold'); drawResIcon($('#woodIcon'), 'wood'); drawFoodIcon($('#foodIcon'));
-    resize(); newWorld(); requestAnimationFrame(loop);
+    resize(); showStart(); requestAnimationFrame(loop);
   });
 })();

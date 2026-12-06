@@ -3,7 +3,7 @@
 // TIME_FACTOR scales every *duration* at once — training, construction, time spent in the
 // mine / at the town hall, wood cutting — so the original ratios are kept while games run
 // faster (handy on phones). Movement and combat speeds are NOT affected.
-const TIME_FACTOR = 0.5;
+const TIME_FACTOR = 1 / 3; // 3x faster than the original
 
 const WC2_CYCLES_PER_SECOND = 30;            // Wargus game cycles
 const SPEED_TO_PX = 6.4;                     // speed 10 = 64 px/s = 2 tiles per second
