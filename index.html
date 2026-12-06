@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=16">
 </head>
 <body>
   <!--BODY-->
@@ -142,6 +142,7 @@
     <button id="genBtn" class="wc-btn primary">Generate a new world</button>
     <div id="worldInfo" class="world-info">—</div>
     <div class="ai-box"><b>AI status</b><span id="aiDebug">—</span></div>
+    <p class="version">Version 16</p>
     <p class="about">
       <b>How to play</b><br>
       Gold: select a peasant → Harvest → tap a gold mine. Lumber: Harvest → tap a forest. They keep going back and forth on their own.<br>
@@ -157,19 +158,28 @@
   </aside>
   <!--/BODY-->
 
-  <script src="js/assets.js"></script>
-  <script src="js/rules.js"></script>
-  <script src="js/teams.js"></script>
-  <script src="js/tiledata.js"></script>
-  <script src="js/worldgen.js"></script>
-  <script src="js/unitframes.js"></script>
-  <script src="js/units.js"></script>
-  <script src="js/buildings.js"></script>
-  <script src="js/ai.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/assets.js?v=16"></script>
+  <script src="js/rules.js?v=16"></script>
+  <script src="js/teams.js?v=16"></script>
+  <script src="js/tiledata.js?v=16"></script>
+  <script src="js/worldgen.js?v=16"></script>
+  <script src="js/unitframes.js?v=16"></script>
+  <script src="js/units.js?v=16"></script>
+  <script src="js/buildings.js?v=16"></script>
+  <script src="js/ai.js?v=16"></script>
+  <script src="js/app.js?v=16"></script>
   <script>
+    window.APP_VERSION = '16';
+    // always run the latest version: the service worker is never taken from the HTTP cache,
+    // is checked at every visit, and the page reloads once when a new version takes over
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => navigator.serviceWorker.register('service-worker.js').catch(() => {}));
+      const hadController = !!navigator.serviceWorker.controller;
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hadController && !reloaded) { reloaded = true; location.reload(); }
+      });
+      window.addEventListener('load', () => navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' })
+        .then(reg => reg.update()).catch(() => {}));
     }
   </script>
 </body>

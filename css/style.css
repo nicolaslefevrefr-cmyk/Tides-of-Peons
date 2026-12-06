@@ -311,3 +311,4 @@ select { font: inherit; padding: 6px; background: #1b120a; color: var(--txt); bo
 /* command buttons never grow with their label */
 .commands .cmd { min-width: 0; overflow: hidden; }
 .commands .cmd .icon-ph small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.version { margin: 0 0 6px; font-size: 12px; color: var(--txt-dim); opacity: .8; }
