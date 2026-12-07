@@ -142,6 +142,15 @@ class Commands {
   move(u, tx, ty) { return this._do(this.mine(u), () => u.orderMove(tx, ty)); }
   stop(u) { return this._do(this.mine(u), () => { u.stop(); return true; }); }
   attack(u, target) { return this._do(this.mine(u), () => u.orderAttack(target)); }
+  // fight without chasing further than r tiles from here (peasants go back to work afterwards)
+  defend(u, target, r) {
+    return this._do(this.mine(u), () => {
+      const after = u.workSnapshot ? u.workSnapshot() : null;
+      const ok = u.fightFrom(target, r);
+      if (after && (after.job || after.move !== undefined)) u.afterFight = after;
+      return ok;
+    });
+  }
   attackMove(u, tx, ty) { return this._do(this.mine(u), () => u.orderAttackMove(tx, ty)); }
   upgrade(b, to) { return this._do(this.mine(b), () => this.world.upgrade(b, this.player, to)); }
   research(b, key) { return this._do(this.mine(b), () => this.world.research(b, this.player, key)); }
@@ -389,7 +398,7 @@ class StrategicAI extends AIController {
       if (this.role(u) === 'attack' && view.dist(u, threats[0]) > 18) continue;
       if (u.attackTarget && u.attackTarget.targetable && threats.includes(u.attackTarget)) continue;
       const pick = this.pickTarget(view, u, threats, attackersOn) || { e: view.nearest(u, threats) };
-      if (cmd.attack(u, pick.e) === true) attackersOn.set(pick.e, (attackersOn.get(pick.e) || 0) + 1);
+      if (cmd.defend(u, pick.e, 14) === true) attackersOn.set(pick.e, (attackersOn.get(pick.e) || 0) + 1);
     }
     // nobody to defend: the peasants fight small raids (not a real army)
     if (this.L.pullPeons && ap < tp * 0.6) {
@@ -400,7 +409,7 @@ class StrategicAI extends AIController {
           if (!cmd.canAct) break;
           if (p.inside || p.attackTarget) continue;
           const e = view.nearest(p, threats);
-          if (e && view.dist(p, e) < 8) cmd.attack(p, e);
+          if (e && view.dist(p, e) < 8) cmd.defend(p, e, 6); // peasants never follow far from the base
         }
         this.state += ', peasants fighting';
       }
@@ -451,27 +460,41 @@ class StrategicAI extends AIController {
     const room = 2 + 2 * barracks + (this.level === 'hard' ? 1 : 0);
     const farmsInProgress = view.buildings('farm').filter(b => !b.built).length + planned('farm');
     if (food.supply - food.used + farmsInProgress * 4 < room && farmsInProgress < (this.level === 'hard' ? 2 : 1) && food.supply < 200)
-      return this.tryBuild(view, cmd, 'farm', hall);
+      { if (this.tryBuild(view, cmd, 'farm', hall)) return; }
     // once a barracks stands, the army comes before the extra buildings (unless we are rich)
     const army = this.army(view).length;
     if (barracks && army < this.waveSize && view.gold < 1500 && this.world.time > this.L.firstAttack * 0.5 && has('barracks') >= 1) {
-      if (!has('lumbermill') && L.lumbermill === 'early' && view.gold > 900) return this.tryBuild(view, cmd, 'lumbermill', hall);
+      if ((!has('lumbermill') && L.lumbermill === 'early' && view.gold > 900) && this.tryBuild(view, cmd, 'lumbermill', hall)) return;
       return;
     }
     // 2. barracks
     const wantB = (peons.length >= L.barracksAt ? 1 : 0) + (peons.length >= L.secondBarracksAt ? 1 : 0) + (peons.length >= L.secondBarracksAt + 3 && view.gold > 1500 ? 1 : 0);
-    if (has('barracks') < Math.min(L.barracks, wantB)) return this.tryBuild(view, cmd, 'barracks', hall);
+    if ((has('barracks') < Math.min(L.barracks, wantB)) && this.tryBuild(view, cmd, 'barracks', hall)) return;
     // 3. lumber mill (archers, better wood)
     const lmTime = L.lumbermill === 'early' ? barracks >= 1 : this.world.time > 360;
-    if (!has('lumbermill') && lmTime) return this.tryBuild(view, cmd, 'lumbermill', hall);
+    if ((!has('lumbermill') && lmTime) && this.tryBuild(view, cmd, 'lumbermill', hall)) return;
+    // 3b. blacksmith (knights, cannon towers, upgrades)
+    if ((this.level !== 'easy' && !has('blacksmith') && built('lumbermill') && view.gold > 1100) && this.tryBuild(view, cmd, 'blacksmith', hall)) return;
+    // stables for the knights (when the mix has some)
+    if ((this.level !== 'easy' && L.mix.knight && built('blacksmith') && !has('stables') && view.gold > 1300) && this.tryBuild(view, cmd, 'stables', hall)) return;
+    // upgrades when rich: swords, shields (blacksmith), arrows (lumber mill)
+    if (this.level !== 'easy' && view.gold > 1500 && this.army(view).length >= 4) {
+      for (const key of ['swords1', 'shields1', 'arrows1', 'swords2', 'shields2', 'arrows2']) {
+        const R = RULES.research[key];
+        if (this.world.hasResearched(this.player, key) || (R.after && !this.world.hasResearched(this.player, R.after))) continue;
+        if (this.world.buildings.some(b => b.owner === this.player && b.researching && b.researching.key === key)) continue;
+        const b = view.buildings(R.at, true).find(b => !b.researching && !b.queue.length);
+        if (b && view.gold > R.gold + 800 && view.wood >= R.wood) { cmd.research(b, key); break; }
+      }
+    }
     // 4. towers facing the enemy (or where we were attacked from)
     const towers = view.buildings().filter(b => /tower/.test(b.type)).length + planned('scouttower');
     if (towers < L.towers && built('lumbermill') && view.gold > 1200 + towers * 600) {
       const toward = this.enemyDirection(view, hall);
-      return this.tryBuild(view, cmd, 'scouttower', hall, toward);
+      if (this.tryBuild(view, cmd, 'scouttower', hall, toward)) return;
     }
     for (const t of view.buildings('scouttower', true)) if (!t.upgrading) {
-      const to = this.level === 'hard' && view.gold > 2200 ? 'cannontower' : 'guardtower';
+      const to = this.level === 'hard' && view.gold > 2200 && built('blacksmith') ? 'cannontower' : 'guardtower';
       if (view.canAfford(BUILDING_TYPES[to].cost) && view.gold > BUILDING_TYPES[to].cost.gold + 400) cmd.upgrade(t, to);
     }
     // 5. research Healing for the knights
@@ -501,13 +524,14 @@ class StrategicAI extends AIController {
   }
   tryBuild(view, cmd, type, near, toward = null, minD, maxD) {
     const peons = view.units('peon');
-    if (peons.some(p => p.job && p.job.kind === 'build' && p.job.plan.type === type)) return;
-    if (!view.canAfford(BUILDING_TYPES[type].cost)) return;
+    if (peons.some(p => p.job && p.job.kind === 'build' && p.job.plan.type === type)) return true; // already on its way
+    if (!view.canAfford(BUILDING_TYPES[type].cost)) return false;
     const builder = peons.filter(p => !p.inside && !p.carry && p.job && p.job.kind === 'gold').sort((a, b) => view.dist(a, near) - view.dist(b, near))[0]
       || peons.find(p => !p.inside && !(p.job && p.job.kind === 'build'));
-    if (!builder) return;
-    const spot = view.findBuildSpot(type, near, builder, minD ?? (type === 'farm' ? 4 : 5), maxD ?? 11, toward);
-    if (spot) cmd.build(builder, type, spot[0], spot[1]);
+    if (!builder) return false;
+    const spot = view.findBuildSpot(type, near, builder, minD ?? (type === 'farm' ? 4 : 5), maxD ?? 11, toward)
+      || (maxD === undefined && view.findBuildSpot(type, near, builder, 5, 17, toward)); // crowded base: look further
+    return !!spot && cmd.build(builder, type, spot[0], spot[1]) === true;
   }
 
   // ----- army production -----
@@ -516,14 +540,17 @@ class StrategicAI extends AIController {
     if (peons.length < Math.min(4, L.peons)) return; // economy first
     const counts = { footman: view.units('footman').length, archer: view.units('archer').length, knight: view.units('knight').length };
     const canArcher = this.world.hasBuilt(this.player, 'lumbermill');
-    for (const b of view.buildings('barracks', true)) {
+    for (const b of [...view.buildings('barracks', true), ...view.buildings('stables', true)]) {
       if (!cmd.canAct) break;
       if (b.researching || b.queue.length >= L.keepQueued) continue;
-      // the type furthest below its share of the mix
+      // the type furthest below its share of the mix (among the ones this building trains)
       const mix = { ...L.mix }; if (!canArcher) mix.archer = 0;
+      if (!this.world.hasBuilt(this.player, 'blacksmith')) mix.knight = 0;
+      for (const t in mix) if (!b.def.trains.includes(t)) mix[t] = 0;
+      if (!Object.values(mix).some(v => v)) continue;
       if (view.gold < 1400 && counts.footman < 4) mix.knight = 0; // knights once the economy runs
       const tot = Object.values(mix).reduce((a, b) => a + b, 0), n = counts.footman + counts.archer + counts.knight + 1;
-      let type = 'footman', gap = -Infinity;
+      let type = b.def.trains[0], gap = -Infinity;
       for (const t in mix) { if (!mix[t]) continue; const g = mix[t] / tot - counts[t] / n; if (g > gap) { gap = g; type = t; } }
       const cost = UNIT_TYPES[type].cost;
       // keep money for the next farm / building when the economy is still small

@@ -164,6 +164,21 @@ function distTo(u, t) {
 }
 
 // Warcraft II: (basic damage - armor) + piercing damage, then a random 50-100 %
+// research bonuses: one cached stats object per (player, unit type, set of researches)
+function upgradedStats(player, type, base) {
+  const R = player && player.researched;
+  if (!R) return base;
+  const key = type + ':' + Object.keys(R).join(',');
+  const cache = player._stats || (player._stats = {});
+  if (cache[key]) return cache[key];
+  const s = { ...base };
+  for (const k in R) {
+    const r = RULES.research[k];
+    if (!r || !r.units || !r.units.includes(type)) continue;
+    s.damage += r.damage || 0; s.armor += r.armor || 0; s.piercing += r.piercing || 0;
+  }
+  return (cache[key] = s);
+}
 function rollDamage(stats, target) {
   const base = Math.max(0, stats.damage - target.armor) + stats.piercing;
   return Math.max(1, Math.round(base * (RULES.combat.minDamageShare + Math.random() * (1 - RULES.combat.minDamageShare))));
@@ -193,7 +208,8 @@ class Unit {
     this.guard = null;       // {kind:'hold', post} | {kind:'patrol', pts:[a, b], i}
     // magic (knights): mana 0..max, regenerates over time; healing target / automatic healing
     if (this.def.mana) { this.mana = this.def.mana.start; this.maxMana = this.def.mana.max; }
-    this.healTarget = null; this.autoHeal = false; this.healScan = Math.random() * 0.5;
+    this.healTarget = null; this.casting = null; this.autoHeal = !!this.def.spells; this.healScan = Math.random() * 0.5;
+    this.leash = null;        // {tile, r}: how far an automatic fight may lead away
     world.occ[ty * world.W + tx] = this.id;
   }
   get tile() { return this.ty * this.world.W + this.tx; }
@@ -201,16 +217,19 @@ class Unit {
   get busy() { return this.moving || !!this.attackTarget; }
   get alive() { return !this.dying && !this.removed; }
   get targetable() { return this.alive && !this.inside; }
-  get stats() { return this.def.stats; }
-  get armor() { return this.def.stats.armor; }
+  // stats with the upgrades researched by our side (blacksmith, lumber mill)
+  get stats() { return upgradedStats(this.owner, this.type, this.def.stats); }
+  get armor() { return this.stats.armor; }
   get speed() { return this.def.stats.speed; }
 
   // ---------- orders ----------
   stop() {
-    this.path = []; this.target = null; this.attackTarget = null; this.swingT = 0; this.attackMove = -1; this.resumeTarget = null; this.healTarget = null;
-    if (!this.world.simulating) this.guard = null; // a new order from the player ends guard / patrol duty
+    this.path = []; this.target = null; this.attackTarget = null; this.swingT = 0; this.attackMove = -1; this.resumeTarget = null; this.healTarget = null; if (this.casting) this.endCasting();
+    if (!this.world.simulating) { this.guard = null; this.leash = null; this.afterFight = null; } // a new order from the player ends guard / patrol duty
   }
   // ---------- Healing (knights) ----------
+  // Healing is channelled: 1 hit point every healTime seconds (6 mana each). The knight does not
+  // fight while healing, and automatic healing only starts when it is not fighting.
   canHeal() { return !!(this.def.spells && this.def.spells.includes('healing') && this.world.hasResearched(this.owner, 'healing')); }
   healable(u) {
     return u && u instanceof Unit && u !== this && u.targetable && u.def.organic !== false && u.owner === this.owner && u.hp < u.maxHp;
@@ -220,38 +239,70 @@ class Unit {
     this.stop(); this.healTarget = u;
     return true;
   }
-  // restore as many hit points as the mana allows (6 mana each), at most what is missing
-  castHeal(u) {
-    const R = RULES.research.healing, n = Math.min(u.maxHp - u.hp, Math.floor(this.mana / R.manaPerHp));
-    if (n <= 0) return 0;
-    this.mana -= n * R.manaPerHp; u.hp = Math.min(u.maxHp, u.hp + n);
-    this.world.fx.push({ x: u.x, y: u.y - 20, t: 0, text: '+' + n, heal: true });
-    this.world.heals.push({ x: u.x, y: u.y - 8, t: 0 });
+  startCasting(u) {
+    this.casting = { target: u, t: 0, gained: 0, fxT: 0 };
+    this.attackTarget = null; this.swingT = 0; this.path = []; this.target = null;
     const d = dirIndex(u.tx - this.tx, u.ty - this.ty); if (d >= 0) this.dir = d;
-    return n;
+    this.world.heals.push({ x: u.x, y: u.y - 8, t: 0 });
+  }
+  endCasting() {
+    const c = this.casting; this.casting = null;
+    if (c && c.gained) this.world.fx.push({ x: c.target.x, y: c.target.y - 20, t: 0, text: '+' + c.gained, heal: true });
+  }
+  updateCasting(dt) {
+    const c = this.casting, u = c.target, R = RULES.research.healing;
+    if (!this.healable(u) || this.mana < R.manaPerHp || cheb(this.world.W, this.tile, u.tile) > R.range) return this.endCasting();
+    c.t += dt; c.fxT += dt;
+    while (c.t >= R.healTime && this.mana >= R.manaPerHp && u.hp < u.maxHp) {
+      c.t -= R.healTime; this.mana -= R.manaPerHp; u.hp = Math.min(u.maxHp, u.hp + 1); c.gained++;
+    }
+    if (c.fxT >= 0.6) { // glow + "+N" every 0.6 s while it lasts
+      c.fxT = 0; this.world.heals.push({ x: u.x, y: u.y - 8, t: 0 });
+      if (c.gained) { this.world.fx.push({ x: u.x, y: u.y - 20, t: 0, text: '+' + c.gained, heal: true }); c.gained = 0; }
+    }
+    const d = dirIndex(u.tx - this.tx, u.ty - this.ty); if (d >= 0) this.dir = d;
   }
   updateHeal(dt) {
     const u = this.healTarget, R = RULES.research.healing;
     if (!this.healable(u) || this.mana < R.manaPerHp) { this.healTarget = null; this.path = []; this.target = null; return; }
-    if (!this.step && cheb(this.world.W, this.tile, u.tile) <= R.range) { this.path = []; this.target = null; this.castHeal(u); this.healTarget = null; return; }
+    if (!this.step && cheb(this.world.W, this.tile, u.tile) <= R.range) { this.healTarget = null; this.startCasting(u); return; }
     if (!this.step && (!this.target || this.target.inRange !== u || !this.path.length)) {
       this.target = { inRange: u, range: R.range };
       if (!this.repath(false) && !this.repath(true)) { this.healTarget = null; this.target = null; }
     }
   }
-  // automatic healing: wounded friends within range are healed while mana lasts
+  // automatic healing: the most wounded friend within range, only when not fighting
   scanHeal(dt) {
     if ((this.healScan += dt) < 0.5) return;
     this.healScan = 0;
     const R = RULES.research.healing;
-    if (!this.canHeal() || this.mana < R.manaPerHp || this.healTarget) return;
+    if (!this.canHeal() || this.mana < R.manaPerHp || this.healTarget || this.casting || this.attackTarget || this.moving) return;
     let best = null, bd = Infinity;
     for (const u of this.world.units) {
       if (!this.healable(u)) continue;
       const d = cheb(this.world.W, this.tile, u.tile);
-      if (d <= R.range && u.hp / u.maxHp < bd) { bd = u.hp / u.maxHp; best = u; } // the most hurt first
+      if (d <= R.range && u.hp / u.maxHp < bd) { bd = u.hp / u.maxHp; best = u; }
     }
-    if (best) this.castHeal(best);
+    if (best) this.startCasting(best);
+  }
+
+  // stop chasing: go back where the fight started (or back to work for a peasant)
+  giveUpFight() {
+    const home = this.leash ? this.leash.tile : this.tile, after = this.afterFight;
+    const sim = this.world.simulating; this.world.simulating = true;
+    this.stop(); this.leash = null; this.afterFight = null;
+    if (after && this.resumeWork) this.resumeWork(after);
+    else this.orderMove(home % this.world.W, (home / this.world.W) | 0);
+    this.world.simulating = sim;
+  }
+  // an automatic fight: remember where it started
+  fightFrom(target, r) {
+    const sim = this.world.simulating; this.world.simulating = true;
+    const keep = this.leash, after = this.afterFight;
+    const ok = this.orderAttack(target, true);
+    this.leash = keep || { tile: this.tile, r }; this.afterFight = after;
+    this.world.simulating = sim;
+    return ok;
   }
 
   // guard: stay at the current spot and fight any enemy that comes into sight
@@ -359,7 +410,7 @@ class Unit {
     }
     // units fight back against other units and against towers shooting at them
     if (this.def.retaliate && from && from.targetable && (from instanceof Unit || (from.def && from.def.attack)) &&
-        (!this.attackTarget || !(this.attackTarget instanceof Unit)) && !this.moving) this.orderAttack(from, true);
+        (!this.attackTarget || !(this.attackTarget instanceof Unit)) && !this.moving && !this.casting) this.fightFrom(from, this.stats.sight + 7);
   }
   die() {
     const w = this.world;
@@ -457,8 +508,11 @@ class Unit {
       return;
     }
     if (this.def.mana) this.mana = Math.min(this.maxMana, this.mana + this.def.mana.regen * dt);
-    if (this.autoHeal) this.scanHeal(dt);
+    if (this.casting) { this.updateCasting(dt); return; }
+    if (this.autoHeal) { this.scanHeal(dt); if (this.casting) return; }
     if (this.healTarget) { this.updateHeal(dt); this.updateMove(dt); return; }
+    // leash: an automatic fight (retaliation, enemy in sight, computer defence) is not chased across the map
+    if (this.attackTarget && this.leash && cheb(this.world.W, this.tile, this.leash.tile) > this.leash.r) { this.giveUpFight(); return; }
     // a guard does not chase too far from its post
     if (this.guard && this.guard.kind === 'hold' && this.attackTarget && cheb(this.world.W, this.tile, this.guard.post) > this.stats.sight + 2) {
       this.attackTarget = null; this.resumeTarget = null; this.path = []; this.target = null;
@@ -476,7 +530,7 @@ class Unit {
     if ((this.scanT += dt) < 0.5) return;
     this.scanT = 0;
     const e = this.findEnemy(this.stats.sight);
-    if (e) { this.orderAttack(e, true); return; }
+    if (e) { this.fightFrom(e, this.stats.sight + (this.attackMove >= 0 ? 10 : 7)); return; }
     if (idle && this.attackMove >= 0) { // resume the attack-move after a fight
       if (this.tile === this.attackMove || !this.orderAttackMove(this.attackMove % this.world.W, (this.attackMove / this.world.W) | 0)) this.attackMove = -1;
     }
@@ -810,6 +864,8 @@ class Peon extends Unit {
       this.insideT -= dt; if (this.insideT <= 0) this.exit();
       return;
     }
+    // a peasant pulled into a fight goes back to work once it is over
+    if (this.afterFight && !this.attackTarget && !this.moving && !this.dying) { const r = this.afterFight; this.afterFight = null; this.leash = null; this.resumeWork(r); }
     if (this.autoRepair && !this.dying) this.scanRepair(dt);
     if (this.repairing && !this.dying) return this.updateRepair(dt);
     if (this.chop && !this.dying) {

@@ -48,12 +48,20 @@ const BUILDING_TYPES = {
   // The 3rd column of the second-to-last row is the oil refinery; the barracks is the 4th one.
   // Swap to [206, 458, 95, 95] to use the 3rd column instead.
   barracks: {
-    name: 'Barracks', sheet: 'buildings', size: 3, rect: [307, 458, 96, 95], trains: ['footman', 'archer', 'knight'],
+    name: 'Barracks', sheet: 'buildings', size: 3, rect: [307, 458, 96, 95], trains: ['footman', 'archer'],
     half: [307, 558, 96, 92], ...fromRules('barracks'),
   },
   lumbermill: { // wood drop-off, +25 lumber per trip, required for archers
     name: 'Lumber Mill', sheet: 'buildings', size: 3, rect: [105, 271, 95, 85], lumber: true,
     half: [107, 370, 93, 82], ...fromRules('lumbermill'),
+  },
+  stables: { // knights are trained here
+    name: 'Stables', sheet: 'buildings', size: 3, rect: [205, 264, 95, 96], trains: ['knight'],
+    half: [206, 360, 93, 95], ...fromRules('stables'),
+  },
+  blacksmith: { // sword / shield upgrades; required for knights and cannon towers
+    name: 'Blacksmith', sheet: 'buildings', size: 3, rect: [4, 264, 96, 96],
+    half: [4, 365, 96, 90], ...fromRules('blacksmith'),
   },
   // towers (buildings.png, the two small columns): Scout Tower first, then upgraded to a Guard or Cannon Tower
   scouttower: {

@@ -277,6 +277,7 @@
     train(b, player, type) {
       type = type || (b.def.trains && b.def.trains[0]);
       if (!b.built || !b.def.trains || !b.def.trains.includes(type) || b.owner !== player) return 'Not possible';
+      if (b.researching) return 'Busy researching';
       const ut = UNIT_TYPES[type];
       if (ut.requires && !this.hasBuilt(player, ut.requires)) return `Requires a ${BUILDING_TYPES[ut.requires].name}`;
       const f = this.food(player);
@@ -316,6 +317,8 @@
       const R = RULES.research[key];
       if (!R || !b.built || b.type !== R.at || b.owner !== player) return 'Not possible';
       if (this.hasResearched(player, key)) return 'Already researched';
+      if (R.after && !this.hasResearched(player, R.after)) return `Research ${RULES.research[R.after].name} first`;
+      if (b.queue && b.queue.length) return 'Busy training units';
       if (this.buildings.some(x => x.owner === player && x.researching && x.researching.key === key)) return 'Already being researched';
       if (b.researching) return 'Already researching';
       if (player.gold < R.gold) return 'Not enough gold';
@@ -1074,6 +1077,20 @@
       { id: 'heal', label: 'Healing', ph: 'HEA', hold: true, spell: 'healing' },
     ],
     researching: [{ id: 'cancelRes', label: 'Cancel research', ph: '✕' }],
+    stables: [
+      { id: 'train:knight', label: 'Knight', ph: 'KNT', unit: 'knight' },
+      { id: 'rally', label: 'Rally point', ph: 'RLY' },
+    ],
+    blacksmith: [
+      { id: 'res:swords1', label: 'Upgrade Swords (+2 damage)', ph: 'SW1', research: 'swords1' },
+      { id: 'res:swords2', label: 'Upgrade Swords (+2 damage)', ph: 'SW2', research: 'swords2' },
+      { id: 'res:shields1', label: 'Upgrade Shields (+2 armor)', ph: 'SH1', research: 'shields1' },
+      { id: 'res:shields2', label: 'Upgrade Shields (+2 armor)', ph: 'SH2', research: 'shields2' },
+    ],
+    lumbermill: [
+      { id: 'res:arrows1', label: 'Upgrade Arrows (+1 damage)', ph: 'AR1', research: 'arrows1' },
+      { id: 'res:arrows2', label: 'Upgrade Arrows (+1 damage)', ph: 'AR2', research: 'arrows2' },
+    ],
     archer: [
       { id: 'move', label: 'Move', ph: 'MOV' },
       { id: 'stop', label: 'Stop', ph: 'STP' },
@@ -1086,6 +1103,8 @@
       { id: 'b:townhall', label: 'Town Hall', ph: 'TWH', build: 'townhall' },
       { id: 'b:lumbermill', label: 'Lumber Mill', ph: 'LMB', build: 'lumbermill' },
       { id: 'b:scouttower', label: 'Scout Tower', ph: 'TWR', build: 'scouttower' },
+      { id: 'b:blacksmith', label: 'Blacksmith', ph: 'BSM', build: 'blacksmith' },
+      { id: 'b:stables', label: 'Stables', ph: 'STB', build: 'stables' },
       { id: 'back', label: 'Cancel', ph: '◀' },
     ],
     townhall: [
@@ -1096,7 +1115,6 @@
     barracks: [
       { id: 'train:footman', label: 'Footman', ph: 'FTM', unit: 'footman' },
       { id: 'train:archer', label: 'Archer', ph: 'ARC', unit: 'archer' },
-      { id: 'train:knight', label: 'Knight', ph: 'KNT', unit: 'knight' },
       { id: 'res:healing', label: 'Research Healing', ph: 'HEA', research: 'healing' },
       { id: 'rally', label: 'Rally', ph: 'RLY' },
     ],
@@ -1143,6 +1161,8 @@
       const noSpell = c.spell && !world.hasResearched(world.me, c.spell);
       const tip = `${c.label}${cost && !done ? ' — ' + costTxt(cost) : ''}${locked ? ` (requires a ${BUILDING_TYPES[req].name})` : ''}${done ? ' (done)' : ''}${noSpell ? ` (research ${RULES.research[c.spell].name} first)` : ''}${c.off ? ' (soon)' : ''}`;
       if (done) return '';
+      if (c.research && RULES.research[c.research].after && !world.hasResearched(world.me, RULES.research[c.research].after)) return ''; // next level later
+      if (c.research && world.buildings.some(x => x !== selected && x.owner === world.me && x.researching && x.researching.key === c.research)) return '';
       return `
       <button class="cmd${poor && !done ? ' poor' : ''}${locked || noSpell ? ' locked' : ''}" data-cmd="${c.id}" data-hold="${c.hold ? 1 : 0}" ${c.off ? 'disabled' : ''} title="${tip}" aria-label="${tip}">
         <span class="icon-ph${st ? ' has-icon' : ''}" data-icon="${c.id}" style="${st}"><b>${c.ph}</b><small>${c.label}</small></span>
@@ -1305,7 +1325,7 @@
   const ICON_SHEET = { x0: 6, y0: 5, dx: 49, dy: 41, w: 46, h: 38, W: 500, H: 745 };
   const ICONS = { // [row, column] in the sheet
     peon: [0, 0], footman: [0, 2], archer: [0, 4], knight: [1, 0], heal: [10, 7],
-    farm: [3, 8], scouttower: [6, 0], guardtower: [7, 5], cannontower: [7, 6], townhall: [4, 0], barracks: [4, 2], lumbermill: [4, 4], mine: [5, 3], keep: [6, 6],
+    farm: [3, 8], blacksmith: [4, 5], stables: [5, 6], swords1: [11, 6], swords2: [11, 7], shields1: [16, 4], shields2: [16, 5], arrows1: [12, 4], arrows2: [12, 5], scouttower: [6, 0], guardtower: [7, 5], cannontower: [7, 6], townhall: [4, 0], barracks: [4, 2], lumbermill: [4, 4], mine: [7, 4], keep: [6, 6],
     move: [8, 3], repair: [8, 5], harvest: [8, 6], build: [8, 7], buildAdv: [8, 8], returnGoods: [8, 9],
     cancel: [9, 1], attackSword: [11, 6], attackArrow: [12, 4], stop: [16, 4], patrol: [17, 0], stand: [17, 2], guard: [17, 7],
   };
@@ -1334,11 +1354,11 @@
   const entityIcon = e => isUnit(e) ? e.type : e.type;
   const CMD_ICON = { move: 'move', stop: 'stop', harvest: 'harvest', build: 'build', repair: 'repair', patrol: 'patrol', stand: 'stand',
     back: 'cancel', rally: 'move', upgrade: 'keep', knight: 'knight', 'b:farm': 'farm', 'b:barracks': 'barracks', 'b:townhall': 'townhall',
-    'b:lumbermill': 'lumbermill', 'b:scouttower': 'scouttower', 'up:guardtower': 'guardtower', 'up:cannontower': 'cannontower', cancelUp: 'cancel', cancelBuild: 'cancel', 'train:peon': 'peon', 'train:footman': 'footman', 'train:archer': 'archer', 'train:knight': 'knight', heal: 'heal', 'res:healing': 'heal', cancelRes: 'cancel', guard: 'guard' };
+    'b:lumbermill': 'lumbermill', 'b:scouttower': 'scouttower', 'up:guardtower': 'guardtower', 'up:cannontower': 'cannontower', cancelUp: 'cancel', cancelBuild: 'cancel', 'train:peon': 'peon', 'train:footman': 'footman', 'train:archer': 'archer', 'train:knight': 'knight', heal: 'heal', 'res:healing': 'heal', 'res:swords1': 'swords1', 'res:swords2': 'swords2', 'res:shields1': 'shields1', 'res:shields2': 'shields2', 'res:arrows1': 'arrows1', 'res:arrows2': 'arrows2', 'b:blacksmith': 'blacksmith', 'b:stables': 'stables', cancelRes: 'cancel', guard: 'guard' };
   const attackIcon = () => { const u = selected && isUnit(selected) ? selected : myUnits()[0]; return u && u.def.missile ? 'attackArrow' : 'attackSword'; };
 
   // icon placeholders (real 32x32 icons will replace the codes later)
-  const ICON_CODE = { townhall: 'TWH', barracks: 'BRK', farm: 'FRM', mine: 'MIN', lumbermill: 'LMB', scouttower: 'TWR', guardtower: 'GTW', cannontower: 'CTW' };
+  const ICON_CODE = { townhall: 'TWH', barracks: 'BRK', farm: 'FRM', mine: 'MIN', lumbermill: 'LMB', blacksmith: 'BSM', stables: 'STB', scouttower: 'TWR', guardtower: 'GTW', cannontower: 'CTW' };
   const iconCode = e => isUnit(e) ? e.def.ph : (ICON_CODE[e.type] || '?');
   const portrait = $('#portrait');
   function drawPortrait() { if (selected) setIcon(portrait, entityIcon(selected), selected.owner, iconCode(selected)); else setIcon(portrait, null, null, '—'); }
@@ -1433,7 +1453,7 @@
     // production / construction progress, drawn like the original (label, icon, "% Complete" bar)
     let prog = null;
     if (!isUnit(e) && !e.built) prog = { label: 'Building:', icon: entityIcon(e), code: iconCode(e), p: e.progress, owner: e.owner };
-    else if (!isUnit(e) && e.researching) { const R = RULES.research[e.researching.key]; prog = { label: 'Researching:', icon: 'heal', code: 'HEA', p: e.researching.t / scaleTime(R.time), owner: e.owner }; }
+    else if (!isUnit(e) && e.researching) { const R = RULES.research[e.researching.key]; prog = { label: 'Researching:', icon: e.researching.key === 'healing' ? 'heal' : e.researching.key, code: 'RES', p: e.researching.t / scaleTime(R.time), owner: e.owner }; }
     else if (!isUnit(e) && e.upgrading) { const to = BUILDING_TYPES[e.upgrading.to]; prog = { label: 'Upgrading:', icon: e.upgrading.to, code: ICON_CODE[e.upgrading.to], p: e.upgrading.t / to.buildTime, owner: e.owner }; }
     else if (!isUnit(e) && e.def.trains && e.queue.length) prog = { label: 'Training:', icon: e.queue[0], code: UNIT_TYPES[e.queue[0]].ph, p: e.trainT / UNIT_TYPES[e.queue[0]].trainTime, owner: e.owner };
     if (prog) stats.splice(0, stats.length, ...stats.filter(t => !/^(Training|Building):/.test(t)));

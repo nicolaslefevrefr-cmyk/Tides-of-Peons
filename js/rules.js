@@ -14,7 +14,7 @@ const RULES = {
     peon:    { hp: 30, armor: 0, sight: 4, speed: 10, speedLoaded: 7, range: 1, damage: 3, piercing: 2, gold: 400, wood: 0, food: 1, time: 45, from: 'townhall' },
     footman: { hp: 60, armor: 2, sight: 4, speed: 10, range: 1, damage: 6, piercing: 3, gold: 600, wood: 0, food: 1, time: 60, from: 'barracks' },
     // knight: trained at the barracks for now; has mana (0-255, starts at 85, +1 per second) for Healing
-    knight:  { hp: 90, armor: 4, sight: 4, speed: 13, range: 1, damage: 8, piercing: 4, gold: 800, wood: 100, food: 1, time: 90, from: 'barracks',
+    knight:  { hp: 90, armor: 4, sight: 4, speed: 13, range: 1, damage: 8, piercing: 4, gold: 800, wood: 100, food: 1, time: 90, from: 'stables', requires: 'blacksmith',
                mana: { max: 255, start: 85, regen: 1 } },
     archer:  { hp: 40, armor: 0, sight: 5, speed: 10, range: 4, damage: 3, piercing: 6, gold: 500, wood: 50, food: 1, time: 70, from: 'barracks', requires: 'lumbermill' },
   },
@@ -25,6 +25,12 @@ const RULES = {
     farm:       { hp: 400, armor: 20, sight: 3, gold: 500, wood: 250, oil: 0, time: 100, food: 4 },
     barracks:   { hp: 800, armor: 20, sight: 3, gold: 700, wood: 450, oil: 0, time: 200 },
     lumbermill: { hp: 600, armor: 20, sight: 3, gold: 600, wood: 450, oil: 0, time: 150 },
+    // blacksmith: sword and shield upgrades; needed for knights (no stables yet) and cannon towers
+    // stables: trains knights (the original also needs a Keep, which this game does not have yet)
+    stables: { hp: 500, armor: 20, sight: 3, gold: 1000, wood: 300, oil: 0, time: 150 },
+    blacksmith: { hp: 775, armor: 20, sight: 3, gold: 800, wood: 450, oil: 0, time: 200 },
+    // stables: trains knights (the original also needs a Keep, which this game does not have yet)
+    stables: { hp: 500, armor: 20, sight: 3, gold: 1000, wood: 300, oil: 0, time: 150 },
     blacksmith: { hp: 775, armor: 20, sight: 3, gold: 800, wood: 450, oil: 100, time: 200 },
     stables:    { hp: 500, armor: 20, sight: 3, gold: 1000, wood: 300, oil: 0, time: 150 },
     church:     { hp: 700, armor: 20, sight: 3, gold: 900, wood: 500, oil: 0, time: 175 },
@@ -32,7 +38,7 @@ const RULES = {
     // towers: built as a Scout Tower, then upgraded (upgrade cost / time listed on the upgraded tower)
     scouttower:  { hp: 100, armor: 20, sight: 9, gold: 550, wood: 200, oil: 0, time: 60 },
     guardtower:  { hp: 130, armor: 20, sight: 9, gold: 500, wood: 150, oil: 0, time: 140, range: 6, damage: 4, piercing: 12, cooldown: 1.5, requires: 'lumbermill' },
-    cannontower: { hp: 160, armor: 20, sight: 9, gold: 1000, wood: 300, oil: 0, time: 190, range: 7, minRange: 1, damage: 50, piercing: 0, cooldown: 3, splash: 1 },
+    cannontower: { hp: 160, armor: 20, sight: 9, gold: 1000, wood: 300, oil: 0, time: 190, range: 7, minRange: 1, damage: 50, piercing: 0, cooldown: 3, splash: 1, requires: 'blacksmith' },
   },
   harvest: {
     goldPerTrip: 100,            // +10 with a Keep, +20 with a Castle
@@ -46,7 +52,15 @@ const RULES = {
   mineReserve: { min: 2500, max: 637500, step: 2500 },
   // research (cost, time in original seconds, where). Healing: 6 mana per hit point, range 6
   research: {
-    healing: { name: 'Healing', gold: 1000, wood: 0, time: 200, at: 'barracks', manaPerHp: 6, range: 6 },
+    healing: { name: 'Healing', gold: 1000, wood: 0, time: 200, at: 'barracks', manaPerHp: 6, range: 6, healTime: 0.25 },
+    // blacksmith (human prices: more gold, no lumber for the swords)
+    swords1:  { name: 'Upgrade Swords', gold: 800, wood: 0, time: 200, at: 'blacksmith', units: ['footman', 'knight'], damage: 2 },
+    swords2:  { name: 'Upgrade Swords 2', gold: 2400, wood: 0, time: 250, at: 'blacksmith', after: 'swords1', units: ['footman', 'knight'], damage: 2 },
+    shields1: { name: 'Upgrade Shields', gold: 300, wood: 300, time: 200, at: 'blacksmith', units: ['footman', 'knight'], armor: 2 },
+    shields2: { name: 'Upgrade Shields 2', gold: 900, wood: 500, time: 250, at: 'blacksmith', after: 'shields1', units: ['footman', 'knight'], armor: 2 },
+    // lumber mill
+    arrows1:  { name: 'Upgrade Arrows', gold: 300, wood: 300, time: 200, at: 'lumbermill', units: ['archer'], piercing: 1 },
+    arrows2:  { name: 'Upgrade Arrows 2', gold: 900, wood: 500, time: 250, at: 'lumbermill', after: 'arrows1', units: ['archer'], piercing: 1 },
   },
   // repairing a whole building costs this share of its price (and takes its build time)
   repair: { costShare: 0.3 },
