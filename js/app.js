@@ -30,466 +30,8 @@
 
   // ---------- settings ----------
   const settings = { size: 64, forest: 0.42, dirt: 0.14, peons: 1, mines: 5, minimap: true, enemy: 'ai', fog: 'on', difficulty: 'medium' };
-  const START_GOLD = 2000, START_WOOD = 1000;
 
   // ---------- world ----------
-  class World {
-    constructor(gen) {
-      this.W = gen.W; this.H = gen.H; this.map = gen.map; this.seed = gen.seed;
-      const n = this.W * this.H;
-      this.walk = new Uint8Array(n);
-      for (let i = 0; i < n; i++) this.walk[i] = Tiles[this.map[i]].walkable ? 1 : 0;
-      this.occ = new Int32Array(n);
-      this.bAt = new Int32Array(n); // building id per tile
-      this.units = [];
-      this.buildings = [];
-      this.players = []; this.me = null;
-      this.time = 0; this.fx = []; this.decals = []; this.counts = {}; this.missiles = []; this.impacts = []; this.heals = [];
-      this.rnd = mulberry32(gen.seed ^ 0xc0ffee);
-      this.computeComponents();
-    }
-    computeComponents() {
-      const { W, H } = this, comp = new Int32Array(W * H).fill(-1);
-      const sizes = [];
-      for (let s = 0; s < W * H; s++) {
-        if (!this.walk[s] || comp[s] >= 0) continue;
-        const id = sizes.length, q = [s]; comp[s] = id; let k = 0;
-        while (k < q.length) {
-          const c = q[k++], cx = c % W, cy = (c / W) | 0;
-          for (const d of DIRS) {
-            const nx = cx + d.dx, ny = cy + d.dy;
-            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-            const ni = ny * W + nx;
-            if (!this.walk[ni] || comp[ni] >= 0) continue;
-            if (d.dx && d.dy && (!this.walk[cy * W + nx] || !this.walk[ny * W + cx])) continue;
-            comp[ni] = id; q.push(ni);
-          }
-        }
-        sizes.push(q.length);
-      }
-      this.comp = comp; this.compSizes = sizes;
-      this.mainComp = sizes.indexOf(Math.max(...sizes));
-    }
-    addPlayer(name, team, human) {
-      const p = new Player(this.players.length, name, team, human);
-      p.gold = START_GOLD; p.wood = START_WOOD;
-      p.stats = { unitsTrained: 0, unitsLost: 0, kills: 0, buildingsBuilt: 0, buildingsLost: 0, razed: 0, gold: 0, wood: 0 };
-      this.players.push(p);
-      if (human && !this.me) this.me = p;
-      return p;
-    }
-    // messages only for the human player
-    notify(msg, owner) { if (!owner || owner === this.me) toast(msg); }
-    // warning with a place on the map (tap it to look there). `key` + `cooldown` (s) avoid repeats.
-    alert(owner, msg, x, y, key, cooldown = 0) {
-      if (owner && owner !== this.me) return;
-      const now = performance.now() / 1000;
-      this.alertT = this.alertT || {};
-      if (key && this.alertT[key] && now - this.alertT[key] < cooldown) return;
-      if (key) this.alertT[key] = now;
-      if (this.onAlert) this.onAlert(msg, x, y);
-    }
-    // something of ours is hit by an enemy (one warning per area every 20 s)
-    underAttack(victim, from) {
-      // computer players learn where the hits come from (even from out of sight)
-      if (victim.owner && victim.owner.ai && victim.owner.ai.onAttacked && from) victim.owner.ai.onAttacked(victim, from);
-      if (victim.owner !== this.me || !from || !from.owner || !victim.owner.hostile(from.owner)) return;
-      const x = victim.cx ?? victim.x, y = victim.cy ?? victim.y;
-      const what = victim instanceof Unit ? (victim.def.worker ? 'Peasants' : 'Our troops') : `${victim.name}`;
-      this.alert(this.me, `${what} under attack!`, x, y, 'atk:' + ((x / TILE / 10) | 0) + ',' + ((y / TILE / 10) | 0), 20);
-    }
-    removeBuildingRaw(b) {
-      for (let y = b.ty; y < b.ty + b.h; y++) for (let x = b.tx; x < b.tx + b.w; x++) {
-        const i = y * this.W + x; this.bAt[i] = 0; this.walk[i] = Tiles[this.map[i]].walkable ? 1 : 0;
-      }
-      const k = this.buildings.indexOf(b); if (k >= 0) this.buildings.splice(k, 1);
-      b.removed = true;
-    }
-    // cancel a building under construction: full refund, the builder walks out
-    cancelConstruction(b, player) {
-      if (b.built || b.removed || b.owner !== player) return false;
-      player.gold += b.def.cost.gold; player.wood += b.def.cost.wood;
-      const builder = b.builder;
-      this.removeBuildingRaw(b);
-      this.computeComponents();
-      if (builder && builder.inside === b) {
-        b.occupants = Math.max(1, b.occupants);
-        if (!builder.placeOutside(b, b.cx, b.bottom + TILE)) {
-          const spot = this.nearestFreeTile(b.tx + (b.w >> 1), b.ty + (b.h >> 1), null);
-          builder.inside = null;
-          if (spot >= 0) { builder.tx = spot % this.W; builder.ty = (spot / this.W) | 0; builder.x = builder.tx * TILE + TILE / 2; builder.y = builder.ty * TILE + TILE / 2; this.occ[spot] = builder.id; }
-        }
-        builder.job = null; builder.stop();
-      }
-      if (this.onBuildingDestroyed) this.onBuildingDestroyed(b);
-      return true;
-    }
-    destroyBuilding(b, from) {
-      if (b.removed) return;
-      if (b.owner && b.owner.stats) b.owner.stats.buildingsLost++;
-      if (from && from.owner && from.owner !== b.owner && from.owner.stats) from.owner.stats.razed++;
-      const inside = this.units.filter(u => u.inside === b);
-      this.removeBuildingRaw(b);
-      this.addDebris(b);
-      this.computeComponents();
-      for (const u of inside) { // workers inside die with the building
-        u.inside = null; b.occupants--;
-        const spot = this.nearestFreeTile(b.tx + (b.w >> 1), b.ty + (b.h >> 1), null, this.ringTile(b) ?? b.ty * this.W + b.tx);
-        if (spot >= 0) { u.tx = spot % this.W; u.ty = (spot / this.W) | 0; u.x = u.tx * TILE + 16; u.y = u.ty * TILE + 16; }
-        u.die();
-      }
-      if (b.owner === this.me) this.alert(this.me, `${b.name} destroyed`, b.cx, b.cy);
-      if (this.onBuildingDestroyed) this.onBuildingDestroyed(b);
-    }
-    // missiles. Arrows home in on their target; cannonballs fly in an arc to the spot aimed at
-    // and hurt everything around the impact (small explosion from missiles.png).
-    spawnMissile(shooter, target) {
-      const mt = MISSILE_TYPES[shooter.def.missile];
-      const [tx, ty] = target instanceof Unit ? [target.x, target.y - 6] : [target.cx, target.cy];
-      const x = shooter.x, y = shooter instanceof Unit ? shooter.y - 8 : shooter.y;
-      this.missiles.push({ type: shooter.def.missile, def: mt, x, y, x0: x, y0: y, h: 0, target, tx, ty,
-        dist: Math.hypot(tx - x, ty - y) || 1, angle: Math.atan2(ty - y, tx - x), stats: shooter.stats, shooter, owner: shooter.owner });
-    }
-    updateMissiles(dt) {
-      for (let k = this.missiles.length - 1; k >= 0; k--) {
-        const m = this.missiles[k];
-        if (m.def.ballistic) { // straight line on the ground, parabola in height
-          const p = Math.min(1, Math.hypot(m.x - m.x0, m.y - m.y0) / m.dist + m.def.speed * dt / m.dist);
-          m.x = m.x0 + (m.tx - m.x0) * p; m.y = m.y0 + (m.ty - m.y0) * p;
-          m.h = 4 * m.def.arc * p * (1 - p) * Math.min(1, m.dist / 160); m.p = p;
-          m.angle = Math.atan2(m.ty - m.y0, m.tx - m.x0);
-          if (p >= 1) { this.missiles.splice(k, 1); this.explodeShell(m); }
-          continue;
-        }
-        if (m.target.targetable) [m.tx, m.ty] = m.target instanceof Unit ? [m.target.x, m.target.y - 6] : [m.target.cx, m.target.cy];
-        const dx = m.tx - m.x, dy = m.ty - m.y, d = Math.hypot(dx, dy), mv = m.def.speed * dt;
-        m.angle = Math.atan2(dy, dx);
-        if (d <= mv) {
-          this.missiles.splice(k, 1);
-          if (m.target.targetable) m.target.takeDamage(rollDamage(m.stats, m.target), m.shooter.alive ? m.shooter : null);
-        } else { m.x += dx / d * mv; m.y += dy / d * mv; }
-      }
-      for (let k = this.impacts.length - 1; k >= 0; k--) if ((this.impacts[k].t += dt) > 0.48) this.impacts.splice(k, 1);
-      for (let k = this.heals.length - 1; k >= 0; k--) if ((this.heals[k].t += dt) > 0.8) this.heals.splice(k, 1);
-    }
-    // cannonball impact: full damage within half a tile, half damage up to the splash radius
-    explodeShell(m) {
-      this.impacts.push({ x: m.tx, y: m.ty, t: 0 });
-      const R = (m.stats.splash || 0.5) * TILE + TILE / 2, from = m.shooter.alive ? m.shooter : null;
-      for (const u of [...this.units]) {
-        if (!u.targetable || u.inside || !m.owner.hostile(u.owner)) continue;
-        const d = Math.hypot(u.x - m.tx, u.y - 6 - m.ty);
-        if (d > R) continue;
-        const dmg = rollDamage(m.stats, u);
-        u.takeDamage(d <= TILE / 2 ? dmg : Math.max(1, Math.round(dmg / 2)), from);
-      }
-      if (m.target && !(m.target instanceof Unit) && m.target.targetable) m.target.takeDamage(rollDamage(m.stats, m.target), from);
-    }
-    // towers: shoot at the closest hostile unit in range (cannon towers cannot hit units next to them)
-    updateTowers(dt) {
-      for (const b of this.buildings) {
-        const a = b.def.attack;
-        if (!a || !b.built || b.upgrading || b.removed) continue;
-        b.reload = Math.max(0, b.reload - dt);
-        const inRange = u => { const d = b.distRing(u.tx, u.ty) + 1; return d <= a.range + 0.5 && d > a.minRange; };
-        let t = b.shootTarget;
-        if (!t || !t.targetable || t.inside || !inRange(t)) {
-          t = null; let bd = Infinity;
-          for (const u of this.units) {
-            if (!u.targetable || u.inside || !b.owner.hostile(u.owner) || !inRange(u)) continue;
-            const d = Math.hypot(u.x - b.cx, u.y - b.cy); if (d < bd) { bd = d; t = u; }
-          }
-          b.shootTarget = t;
-        }
-        if (t && b.reload <= 0) { this.spawnMissile(b, t); b.reload = a.cooldown; }
-      }
-    }
-    // remove one unit from a production queue (refunded); the first one restarts the timer
-    cancelTrain(b, i, player) {
-      if (b.owner !== player || i < 0 || i >= b.queue.length) return false;
-      const ut = UNIT_TYPES[b.queue[i]];
-      player.gold += ut.cost.gold; player.wood += ut.cost.wood;
-      b.queue.splice(i, 1);
-      if (i === 0) b.trainT = 0;
-      return true;
-    }
-    // tower upgrades (Scout -> Guard / Cannon)
-    upgrade(b, player, to) {
-      const def = BUILDING_TYPES[to];
-      if (!b.built || b.upgrading || b.owner !== player || !b.def.upgrades || !b.def.upgrades.includes(to)) return 'Not possible';
-      if (def.requires && !this.hasBuilt(player, def.requires)) return `Requires a ${BUILDING_TYPES[def.requires].name}`;
-      if (player.gold < def.cost.gold) return 'Not enough gold';
-      if (player.wood < def.cost.wood) return 'Not enough lumber';
-      player.gold -= def.cost.gold; player.wood -= def.cost.wood;
-      b.upgrading = { to, t: 0 };
-      return true;
-    }
-    cancelUpgrade(b, player) {
-      if (!b.upgrading || b.owner !== player) return false;
-      const c = BUILDING_TYPES[b.upgrading.to].cost;
-      player.gold += c.gold; player.wood += c.wood; b.upgrading = null;
-      return true;
-    }
-    updateUpgrades(dt) {
-      for (const b of this.buildings) {
-        if (!b.upgrading) continue;
-        const def = BUILDING_TYPES[b.upgrading.to];
-        if ((b.upgrading.t += dt) < def.buildTime) continue;
-        const lost = b.maxHp - b.hp;
-        b.type = b.upgrading.to; b.def = def; b.maxHp = def.hp; b.hp = Math.max(1, def.hp - lost);
-        b.upgrading = null; b.reload = 0;
-        if (this.onUpgraded) this.onUpgraded(b);
-      }
-    }
-    // explosion + ground traces that shrink and fade (destroyed buildings, exhausted mines)
-    addDebris(b) {
-      const small = b.def.size <= 2;
-      this.decals.push({ cx: b.cx, cy: b.cy, t: 0, first: small ? 2 : 0, size: b.def.size });
-    }
-    // an exhausted mine collapses once the last peon is out
-    updateMines() {
-      for (const b of [...this.buildings]) {
-        if (b.type !== 'mine' || b.gold > 0 || b.occupants > 0 || b.removed) continue;
-        if (this.mineKnown && this.mineKnown(b)) this.alert(this.me, 'Gold mine depleted', b.cx, b.cy);
-        this.removeBuildingRaw(b);
-        this.addDebris(b);
-        this.computeComponents();
-        if (this.onBuildingDestroyed) this.onBuildingDestroyed(b);
-      }
-    }
-    updateDecals(dt) {
-      const T = DEBRIS_TIMING;
-      for (let k = this.decals.length - 1; k >= 0; k--) {
-        const d = this.decals[k]; d.t += dt;
-        const total = T.boom + T.stages.slice(d.first).reduce((a, b) => a + b, 0) + T.fade;
-        if (d.t > total) this.decals.splice(k, 1);
-      }
-    }
-    // food: every unit (alive or queued) eats 1, built town halls give 1 and farms 4
-    food(player) {
-      let supply = 0, used = 0;
-      for (const b of this.buildings) if (b.owner === player && b.built && b.def.food) supply += b.def.food;
-      for (const b of this.buildings) if (b.owner === player) used += b.queue.length;
-      for (const u of this.units) if (u.owner === player && u.alive) used += 1;
-      return { used, supply };
-    }
-    // shared rules for humans and AIs: returns true or an error message
-    train(b, player, type) {
-      type = type || (b.def.trains && b.def.trains[0]);
-      if (!b.built || !b.def.trains || !b.def.trains.includes(type) || b.owner !== player) return 'Not possible';
-      if (b.researching) return 'Busy researching';
-      const ut = UNIT_TYPES[type];
-      if (ut.requires && !this.hasBuilt(player, ut.requires)) return `Requires a ${BUILDING_TYPES[ut.requires].name}`;
-      const f = this.food(player);
-      if (f.used >= f.supply) return 'Not enough food: build more farms';
-      if (player.gold < ut.cost.gold) return 'Not enough gold';
-      if (player.wood < ut.cost.wood) return 'Not enough lumber';
-      if (b.queue.length >= 5) return 'Production queue is full';
-      player.gold -= ut.cost.gold; player.wood -= ut.cost.wood; b.queue.push(type);
-      return true;
-    }
-    orderBuild(peon, type, tx, ty) {
-      const def = BUILDING_TYPES[type];
-      if (!def.cost || !peon.def.worker) return 'Not possible';
-      if (peon.owner.gold < def.cost.gold) return 'Not enough gold';
-      if (peon.owner.wood < def.cost.wood) return 'Not enough lumber';
-      if (!this.canPlace(type, tx, ty, peon)) return "Can't build there";
-      return peon.orderBuild(new Building(type, tx, ty, peon.owner)) || 'Site unreachable';
-    }
-    addBuilding(b) {
-      b.world = this;
-      for (let y = b.ty; y < b.ty + b.h; y++) for (let x = b.tx; x < b.tx + b.w; x++) {
-        const i = y * this.W + x; this.walk[i] = 0; this.bAt[i] = b.id;
-      }
-      this.buildings.push(b);
-      return b;
-    }
-    unitById(id) { return this.units.find(u => u.id === id); }
-    buildingAtTile(tx, ty) {
-      if (tx < 0 || ty < 0 || tx >= this.W || ty >= this.H) return null;
-      const id = this.bAt[ty * this.W + tx];
-      return id ? this.buildings.find(b => b.id === id) : null;
-    }
-    hasBuilt(player, type) { return this.buildings.some(b => b.owner === player && b.type === type && b.built); }
-    hasResearched(player, key) { return !!(player && player.researched && player.researched[key]); }
-    // research (e.g. Healing at the barracks): paid up front; the building cannot train meanwhile
-    research(b, player, key) {
-      const R = RULES.research[key];
-      if (!R || !b.built || b.type !== R.at || b.owner !== player) return 'Not possible';
-      if (this.hasResearched(player, key)) return 'Already researched';
-      if (R.after && !this.hasResearched(player, R.after)) return `Research ${RULES.research[R.after].name} first`;
-      if (b.queue && b.queue.length) return 'Busy training units';
-      if (this.buildings.some(x => x.owner === player && x.researching && x.researching.key === key)) return 'Already being researched';
-      if (b.researching) return 'Already researching';
-      if (player.gold < R.gold) return 'Not enough gold';
-      if (player.wood < R.wood) return 'Not enough lumber';
-      player.gold -= R.gold; player.wood -= R.wood;
-      b.researching = { key, t: 0 };
-      return true;
-    }
-    cancelResearch(b, player) {
-      if (!b.researching || b.owner !== player) return false;
-      const R = RULES.research[b.researching.key];
-      player.gold += R.gold; player.wood += R.wood; b.researching = null;
-      return true;
-    }
-    updateResearch(dt) {
-      for (const b of this.buildings) {
-        if (!b.researching || !b.built) continue;
-        const R = RULES.research[b.researching.key];
-        if ((b.researching.t += dt) < scaleTime(R.time)) continue;
-        (b.owner.researched || (b.owner.researched = {}))[b.researching.key] = true;
-        b.researching = null;
-        this.alert(b.owner, `${R.name} researched`, b.cx, b.cy);
-        if (this.onResearched) this.onResearched(b);
-      }
-    }
-    woodBonus(player) { return this.hasBuilt(player, 'lumbermill') ? RULES.harvest.lumberMillBonus : 0; }
-    // where to drop resources: town halls take everything, lumber mills take wood
-    nearestDepot(x, y, owner, kind) {
-      let best = null, bd = Infinity;
-      for (const b of this.buildings) if (b.built && b.owner === owner && (b.def.hall || (kind === 'wood' && b.def.lumber))) {
-        const d = Math.hypot(b.cx - x, b.cy - y); if (d < bd) { bd = d; best = b; }
-      }
-      return best;
-    }
-    nearestHall(x, y, owner) {
-      let best = null, bd = Infinity;
-      for (const b of this.buildings) if (b.def.hall && b.built && b.owner === owner) { const d = Math.hypot(b.cx - x, b.cy - y); if (d < bd) { bd = d; best = b; } }
-      return best;
-    }
-    // free walkable tile in the ring around b, closest to the point (px,py)
-    freeTileAround(b, px, py) {
-      const W = this.W; let best = -1, bd = Infinity;
-      for (let y = b.ty - 1; y <= b.ty + b.h; y++) for (let x = b.tx - 1; x <= b.tx + b.w; x++) {
-        if (!b.adjacent(x, y) || x < 0 || y < 0 || x >= W || y >= this.H) continue;
-        const i = y * W + x;
-        if (!this.walk[i] || this.occ[i]) continue;
-        const d = Math.hypot(x * TILE + 16 - px, y * TILE + 16 - py);
-        if (d < bd) { bd = d; best = i; }
-      }
-      return best;
-    }
-    // closest walkable tile to (tx,ty), reachable from tile `from`, not held by an idle unit
-    nearestFreeTile(tx, ty, unit, from) {
-      const { W, H } = this, c0 = this.comp[from ?? unit.tile];
-      tx = Math.max(0, Math.min(W - 1, tx)); ty = Math.max(0, Math.min(H - 1, ty));
-      let best = -1, bd = Infinity;
-      for (let r = 0; r < Math.max(W, H); r++) {
-        for (let y = ty - r; y <= ty + r; y++) for (let x = tx - r; x <= tx + r; x++) {
-          if (Math.max(Math.abs(x - tx), Math.abs(y - ty)) !== r) continue;
-          if (x < 0 || y < 0 || x >= W || y >= H) continue;
-          const i = y * W + x;
-          if (!this.walk[i] || this.comp[i] !== c0) continue;
-          const o = this.occ[i];
-          if (o && (!unit || o !== unit.id)) { const u = this.unitById(o); if (!unit || (u && !u.busy)) continue; }
-          const d = Math.hypot(x - tx, y - ty);
-          if (d < bd) { bd = d; best = i; }
-        }
-        if (best >= 0) return best;
-      }
-      return -1;
-    }
-    // a mine can be reached from component c0 (forest mines are closed in by trees at first)
-    mineReachable(m, c0) {
-      for (let y = m.ty - 1; y <= m.ty + m.h; y++) for (let x = m.tx - 1; x <= m.tx + m.w; x++) {
-        if (!m.adjacent(x, y) || x < 0 || y < 0 || x >= this.W || y >= this.H) continue;
-        const i = y * this.W + x;
-        if (this.walk[i] && this.comp[i] === c0) return true;
-      }
-      return false;
-    }
-    isTree(i) { return !this.walk[i] && !this.bAt[i] && !Tiles[this.map[i]].walkable; }
-    // a tree touching a walkable tile of component c0, closest to (tx,ty)
-    findTreeNear(tx, ty, c0, exclude = -1) {
-      const { W, H } = this;
-      for (let r = 0; r < Math.max(W, H); r++) {
-        let best = -1, bd = Infinity;
-        for (let y = ty - r; y <= ty + r; y++) for (let x = tx - r; x <= tx + r; x++) {
-          if (Math.max(Math.abs(x - tx), Math.abs(y - ty)) !== r || x < 0 || y < 0 || x >= W || y >= H) continue;
-          const i = y * W + x;
-          if (i === exclude || !this.isTree(i)) continue;
-          let reach = false;
-          for (const d of DIRS) {
-            const nx = x + d.dx, ny = y + d.dy;
-            if (nx >= 0 && ny >= 0 && nx < W && ny < H && this.walk[ny * W + nx] && this.comp[ny * W + nx] === c0) { reach = true; break; }
-          }
-          const dd = Math.hypot(x - tx, y - ty);
-          if (reach && dd < bd) { bd = dd; best = i; }
-        }
-        if (best >= 0) return best;
-      }
-      return -1;
-    }
-    // cut a tree: the tile becomes stumps and the surrounding tiles are re-matched
-    chopTree(i) {
-      if (!this.isTree(i)) return false;
-      const changed = retileAround(this.map, this.W, this.H, i, this.rnd);
-      for (const c of changed) this.walk[c] = (Tiles[this.map[c]].walkable && !this.bAt[c]) ? 1 : 0;
-      this.computeComponents();
-      if (this.onTilesChanged) this.onTilesChanged(changed);
-      return true;
-    }
-    ringTile(b) {
-      for (let y = b.ty - 1; y <= b.ty + b.h; y++) for (let x = b.tx - 1; x <= b.tx + b.w; x++)
-        if (b.adjacent(x, y) && x >= 0 && y >= 0 && x < this.W && y < this.H && this.walk[y * this.W + x]) return y * this.W + x;
-      return undefined;
-    }
-    // can `type` be built with its top-left at (tx,ty)? (the builder may stand on it)
-    canPlace(type, tx, ty, builder) {
-      const s = BUILDING_TYPES[type].size, { W, H } = this;
-      if (tx < 0 || ty < 0 || tx + s > W || ty + s > H) return false;
-      if (type === 'townhall' && this.buildings.some(b => b.type === 'mine' && rectGap(b, tx, ty, s, s) < HALL_MINE_GAP)) return false;
-      for (let y = ty; y < ty + s; y++) for (let x = tx; x < tx + s; x++) {
-        const i = y * W + x;
-        if (!this.walk[i] || this.bAt[i] || !Tiles[this.map[i]].buildable) return false; // no building on dirt
-        const o = this.occ[i];
-        if (o && (!builder || o !== builder.id)) { const u = this.unitById(o); if (u && !u.busy) return false; }
-      }
-      if (builder) { // must be reachable from the builder
-        const c0 = this.comp[builder.tile];
-        for (let y = ty - 1; y <= ty + s; y++) for (let x = tx - 1; x <= tx + s; x++) {
-          if (x < 0 || y < 0 || x >= W || y >= H) continue;
-          const i = y * W + x;
-          if ((x < tx || y < ty || x >= tx + s || y >= ty + s) && this.walk[i] && this.comp[i] === c0) return true;
-        }
-        return false;
-      }
-      return true;
-    }
-    // builder reached the site: returns true, 'wait' (units in the way) or an error message
-    startConstruction(plan, peon) {
-      const def = plan.def, s = def.size, { W } = this;
-      for (let y = plan.ty; y < plan.ty + s; y++) for (let x = plan.tx; x < plan.tx + s; x++) {
-        const i = y * W + x;
-        if (!this.walk[i] || this.bAt[i]) return "Can't build there";
-        if (this.occ[i] && this.occ[i] !== peon.id) return 'wait';
-      }
-      const pl = peon.owner;
-      if (pl.gold < def.cost.gold) return 'Not enough gold';
-      if (pl.wood < def.cost.wood) return 'Not enough lumber';
-      pl.gold -= def.cost.gold; pl.wood -= def.cost.wood;
-      const b = new Building(plan.type, plan.tx, plan.ty, pl);
-      b.built = false; b.progress = 0; b.builder = peon; b.hp = Math.ceil(b.maxHp * 0.1);
-      this.addBuilding(b);
-      peon.hide(b, Infinity);
-      this.computeComponents();
-      return true;
-    }
-    spawnUnit(type, i, owner) {
-      const u = createUnit(this, type, i % this.W, (i / this.W) | 0, owner);
-      const ck = type + owner.id;
-      this.counts[ck] = (this.counts[ck] || 0) + 1;
-      u.name = `${u.def.name} ${this.counts[ck]}${owner === this.me ? '' : ' (enemy)'}`;
-      this.units.push(u);
-      return u;
-    }
-    removeUnit(u) {
-      u.removed = true;
-      const k = this.units.indexOf(u); if (k >= 0) this.units.splice(k, 1);
-      if (this.occ[u.tile] === u.id) this.occ[u.tile] = 0;
-    }
-  }
 
   let world = null, mapCanvas = null, miniBase = null;
   let mode = null; // null | 'move' | 'harvest' | 'attack' | 'place'
@@ -523,38 +65,43 @@
     b.drawImage(mapCanvas, 0, 0, miniBase.width, miniBase.height);
   }
 
+  // what the interface wants to know about the world
+  function hookWorld() {
+    world.onNotify = toast;
+    world.onTilesChanged = redrawTiles;
+    world.onBuildingDestroyed = b => { if (selected === b) select(null); };
+    world.onUpgraded = onUpgraded;
+    world.onAlert = showAlert;
+    world.onResearched = b => { if (selected && (selected === b || isUnit(selected))) renderCommands(); };
+    world.mineKnown = b => !fogOn() || fog.explored[b.ty * world.W + b.tx] === 1;
+    world.onBuilt = b => {
+      if (b.owner !== world.me) return;
+      markers.push({ x: b.cx, y: b.cy, t: 0, ok: true, spawn: true });
+      world.alert(world.me, `${b.name} complete`, b.cx, b.cy);
+      if (selected === b) { renderCommands(); drawPortrait(); }
+    };
+    world.onTrained = p => { if (p.owner === world.me) markers.push({ x: p.x, y: p.y, t: 0, ok: true, spawn: true }); };
+  }
+  // the opponent chosen in the main menu
+  function aiSpec() {
+    if (settings.difficulty === 'custom') return { kind: 'strategy', strategy: currentStrategy() };
+    return { kind: 'ai', level: settings.difficulty };
+  }
   function newWorld() {
     loading.classList.add('show');
     setTimeout(() => {
       try {
-        let w = null, halls = null;
         const wantEnemy = settings.enemy !== 'none';
-        for (let tries = 0; tries < 10 && !(halls && (halls.length > 1 || !wantEnemy)); tries++) {
-          const seed = (Math.random() * 1e9) | 0;
-          const gen = generateWorld(settings.size, settings.size, seed, { forest: settings.forest, dirt: settings.dirt, mines: settings.mines, scale: settings.size / 4.5 });
-          w = new World(gen);
-          const me = w.addPlayer('You', 'blue', true);
-          const foe = wantEnemy ? w.addPlayer('Enemy', 'red', false) : null;
-          halls = placeBuildings(w, mulberry32(seed ^ 0xb11d), settings.mines, [me, foe], gen);
-        }
-        if (!halls) throw new Error('No room for the town hall: lower the forest density.');
-        if (wantEnemy && halls.length < 2) { toast('Map too small for an enemy'); w.players.length = 1; }
+        // a fair map (both sides get a home mine and a second mine), see World.create
+        const { world: w, halls } = World.create({ size: settings.size, forest: settings.forest, dirt: settings.dirt, mines: settings.mines, peons: settings.peons, enemy: wantEnemy });
+        if (wantEnemy && halls.length < 2) toast('Map too small for an enemy');
         world = w;
         groups = Array.from({ length: NGROUPS }, () => []); activeGroup = -1;
-        world.onTilesChanged = redrawTiles;
-        world.onBuildingDestroyed = b => { if (selected === b) select(null); };
-    world.onUpgraded = onUpgraded;
-    world.onAlert = showAlert; world.onResearched = b => { if (selected && (selected === b || isUnit(selected))) renderCommands(); }; world.mineKnown = b => !fogOn() || fog.explored[b.ty * world.W + b.tx] === 1;
+        hookWorld();
         resetFog();
         renderMapCanvas();
         const hall = halls[0];
-        spawnPeons(hall, settings.peons, world.me);
-        if (halls[1]) {
-          const foe = world.players[1];
-          spawnPeons(halls[1], settings.peons, foe);
-          const AIc = AI_TYPES[settings.enemy];
-          if (AIc) foe.ai = new AIc(world, foe, { level: settings.difficulty });
-        }
+        if (halls[1]) world.players[1].ai = makeAI(world, world.players[1], settings.enemy === 'ai' ? aiSpec() : { kind: settings.enemy });
         gameOver = false; $('#endScreen').classList.remove('show');
         if (!pausedByMenu) setPaused(false);
         select(null);
@@ -569,19 +116,6 @@
     }, 30);
   }
 
-  function spawnPeons(hall, n, owner) {
-    const { W } = world, rnd = mulberry32(world.seed ^ 0x5eed);
-    const start = world.freeTileAround(hall, hall.cx, hall.bottom + TILE);
-    const c0 = world.comp[start], hx = hall.cx / TILE, hy = hall.cy / TILE;
-    const cand = [];
-    for (let i = 0; i < W * world.H; i++) if (world.comp[i] === c0) cand.push(i);
-    cand.sort((a, b) => Math.hypot(a % W + .5 - hx, ((a / W) | 0) + .5 - hy) - Math.hypot(b % W + .5 - hx, ((b / W) | 0) + .5 - hy));
-    const pool = cand.slice(0, n * 4);
-    for (let k = 0; k < n && pool.length; k++) {
-      const i = pool.splice(Math.floor(rnd() * pool.length), 1)[0];
-      world.spawnUnit('peon', i, owner).dir = Math.floor(rnd() * 8);
-    }
-  }
 
   // ---------- fog of war (for the human player) ----------
   // unexplored = black, explored but out of sight = darkened, in sight = clear.
@@ -598,6 +132,13 @@
     fog.canvas.width = world.W; fog.canvas.height = world.H;
     fog.img = fog.canvas.getContext('2d').createImageData(world.W, world.H);
     fog.t = 1;
+    // like the computer player: the surroundings of our town hall are known from the start (radius 9)
+    for (const b of world.buildings) if (b.owner === world.me && b.def.hall) {
+      const cx = b.cx / TILE, cy = b.cy / TILE, W = world.W;
+      for (let y = Math.max(0, Math.floor(cy - 9)); y <= Math.min(world.H - 1, Math.ceil(cy + 9)); y++)
+        for (let x = Math.max(0, Math.floor(cx - 9)); x <= Math.min(W - 1, Math.ceil(cx + 9)); x++)
+          if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= 81) fog.explored[y * W + x] = 1;
+    }
     updateFog(1); fadeFog(99);
   }
   function revealCircle(cx, cy, r) {
@@ -940,17 +481,6 @@
     setMode(null); refreshPanel();
   }
   // a freshly trained unit heads for the rally point (workers start harvesting there)
-  function applyRally(u, b) {
-    const r = b.rally, W = world.W;
-    if (!r) return;
-    if (r.kind === 'mine') {
-      if (r.mine.removed || r.mine.gold <= 0) { b.rally = null; return; }
-      if (u.def.worker) u.orderHarvest(r.mine); else u.orderMove(r.mine.tx + 1, r.mine.ty + r.mine.h);
-    } else if (r.kind === 'wood') {
-      const tree = world.findTreeNear(r.tile % W, (r.tile / W) | 0, world.comp[u.tile]);
-      if (u.def.worker && tree >= 0) u.orderChop(tree); else u.orderMove(r.tile % W, (r.tile / W) | 0);
-    } else u.orderMove(r.tile % W, (r.tile / W) | 0);
-  }
 
   function issueChop(tx, ty, wx, wy) {
     const workers = myUnits().filter(isWorker), W = world.W;
@@ -1110,7 +640,11 @@
     townhall: [
       { id: 'train:peon', label: 'Peasant', ph: 'PEO', unit: 'peon' },
       { id: 'rally', label: 'Rally', ph: 'RLY' },
-      { id: 'upgrade', label: 'Keep', ph: 'UPG', off: true },
+      { id: 'up:keep', label: 'Upgrade to Keep', ph: 'KEP', upgrade: 'keep' },
+    ],
+    keep: [
+      { id: 'train:peon', label: 'Peasant', ph: 'PEO', unit: 'peon' },
+      { id: 'rally', label: 'Rally', ph: 'RLY' },
     ],
     barracks: [
       { id: 'train:footman', label: 'Footman', ph: 'FTM', unit: 'footman' },
@@ -1155,7 +689,7 @@
       const cost = (c.build && BUILDING_TYPES[c.build].cost) || (c.unit && UNIT_TYPES[c.unit].cost) || (c.upgrade && BUILDING_TYPES[c.upgrade].cost) ||
         (c.research && RULES.research[c.research]);
       const poor = cost && (world.me.gold < cost.gold || world.me.wood < cost.wood);
-      const req = (c.unit && UNIT_TYPES[c.unit].requires) || (c.upgrade && BUILDING_TYPES[c.upgrade].requires), locked = req && !world.hasBuilt(world.me, req);
+      const req = (c.unit && UNIT_TYPES[c.unit].requires) || (c.upgrade && BUILDING_TYPES[c.upgrade].requires) || (c.build && BUILDING_TYPES[c.build].requires), locked = req && !world.hasBuilt(world.me, req);
       const st = iconStyle(c.id === 'attack' ? attackIcon() : CMD_ICON[c.id], world.me);
       const done = c.research && world.hasResearched(world.me, c.research);
       const noSpell = c.spell && !world.hasResearched(world.me, c.spell);
@@ -1325,7 +859,7 @@
   const ICON_SHEET = { x0: 6, y0: 5, dx: 49, dy: 41, w: 46, h: 38, W: 500, H: 745 };
   const ICONS = { // [row, column] in the sheet
     peon: [0, 0], footman: [0, 2], archer: [0, 4], knight: [1, 0], heal: [10, 7],
-    farm: [3, 8], blacksmith: [4, 5], stables: [5, 6], swords1: [11, 6], swords2: [11, 7], shields1: [16, 4], shields2: [16, 5], arrows1: [12, 4], arrows2: [12, 5], scouttower: [6, 0], guardtower: [7, 5], cannontower: [7, 6], townhall: [4, 0], barracks: [4, 2], lumbermill: [4, 4], mine: [7, 4], keep: [6, 6],
+    farm: [3, 8], blacksmith: [4, 5], stables: [5, 6], keep: [6, 6], swords1: [11, 6], swords2: [11, 7], shields1: [16, 4], shields2: [16, 5], arrows1: [12, 4], arrows2: [12, 5], scouttower: [6, 0], guardtower: [7, 5], cannontower: [7, 6], townhall: [4, 0], barracks: [4, 2], lumbermill: [4, 4], mine: [7, 4], keep: [6, 6],
     move: [8, 3], repair: [8, 5], harvest: [8, 6], build: [8, 7], buildAdv: [8, 8], returnGoods: [8, 9],
     cancel: [9, 1], attackSword: [11, 6], attackArrow: [12, 4], stop: [16, 4], patrol: [17, 0], stand: [17, 2], guard: [17, 7],
   };
@@ -1354,11 +888,11 @@
   const entityIcon = e => isUnit(e) ? e.type : e.type;
   const CMD_ICON = { move: 'move', stop: 'stop', harvest: 'harvest', build: 'build', repair: 'repair', patrol: 'patrol', stand: 'stand',
     back: 'cancel', rally: 'move', upgrade: 'keep', knight: 'knight', 'b:farm': 'farm', 'b:barracks': 'barracks', 'b:townhall': 'townhall',
-    'b:lumbermill': 'lumbermill', 'b:scouttower': 'scouttower', 'up:guardtower': 'guardtower', 'up:cannontower': 'cannontower', cancelUp: 'cancel', cancelBuild: 'cancel', 'train:peon': 'peon', 'train:footman': 'footman', 'train:archer': 'archer', 'train:knight': 'knight', heal: 'heal', 'res:healing': 'heal', 'res:swords1': 'swords1', 'res:swords2': 'swords2', 'res:shields1': 'shields1', 'res:shields2': 'shields2', 'res:arrows1': 'arrows1', 'res:arrows2': 'arrows2', 'b:blacksmith': 'blacksmith', 'b:stables': 'stables', cancelRes: 'cancel', guard: 'guard' };
+    'b:lumbermill': 'lumbermill', 'b:scouttower': 'scouttower', 'up:guardtower': 'guardtower', 'up:cannontower': 'cannontower', cancelUp: 'cancel', cancelBuild: 'cancel', 'train:peon': 'peon', 'train:footman': 'footman', 'train:archer': 'archer', 'train:knight': 'knight', heal: 'heal', 'res:healing': 'heal', 'res:swords1': 'swords1', 'res:swords2': 'swords2', 'res:shields1': 'shields1', 'res:shields2': 'shields2', 'res:arrows1': 'arrows1', 'res:arrows2': 'arrows2', 'b:blacksmith': 'blacksmith', 'b:stables': 'stables', 'up:keep': 'keep', cancelRes: 'cancel', guard: 'guard' };
   const attackIcon = () => { const u = selected && isUnit(selected) ? selected : myUnits()[0]; return u && u.def.missile ? 'attackArrow' : 'attackSword'; };
 
   // icon placeholders (real 32x32 icons will replace the codes later)
-  const ICON_CODE = { townhall: 'TWH', barracks: 'BRK', farm: 'FRM', mine: 'MIN', lumbermill: 'LMB', blacksmith: 'BSM', stables: 'STB', scouttower: 'TWR', guardtower: 'GTW', cannontower: 'CTW' };
+  const ICON_CODE = { townhall: 'TWH', barracks: 'BRK', farm: 'FRM', mine: 'MIN', lumbermill: 'LMB', blacksmith: 'BSM', stables: 'STB', keep: 'KEP', scouttower: 'TWR', guardtower: 'GTW', cannontower: 'CTW' };
   const iconCode = e => isUnit(e) ? e.def.ph : (ICON_CODE[e.type] || '?');
   const portrait = $('#portrait');
   function drawPortrait() { if (selected) setIcon(portrait, entityIcon(selected), selected.owner, iconCode(selected)); else setIcon(portrait, null, null, '—'); }
@@ -1552,7 +1086,7 @@
   function quickItems() {
     const me = world.me, own = t => world.buildings.find(b => b.owner === me && b.type === t && !b.removed);
     const items = [];
-    for (const [t, label] of [['townhall', 'Town Hall'], ['barracks', 'Barracks'], ['lumbermill', 'Lumber Mill']]) {
+    for (const [t, label] of [['keep', 'Keep'], ['townhall', 'Town Hall'], ['barracks', 'Barracks'], ['lumbermill', 'Lumber Mill']]) {
       const b = own(t); if (b) items.push({ key: t, label, icon: t, owner: me, pick: () => [b] });
     }
     const idle = world.units.filter(u => u.owner === me && u.def.worker && u.targetable && !u.busy && !u.job);
@@ -1596,45 +1130,7 @@
   }
 
   // ---------- simulation ----------
-  function updateConstruction(dt) {
-    for (const b of world.buildings) {
-      if (b.built) continue;
-      b.progress = Math.min(1, b.progress + dt / b.def.buildTime);
-      b.hp = Math.min(b.maxHp, b.hp + b.maxHp * 0.9 * dt / b.def.buildTime);
-      if (b.progress >= 1) {
-        if (b.builder && !b.builder.leaveSite(b)) { b.progress = 0.999; continue; } // wait for room to get out
-        b.built = true; b.builder = null;
-        if (b.owner && b.owner.stats) b.owner.stats.buildingsBuilt++;
-        if (b.owner === world.me) markers.push({ x: b.cx, y: b.cy, t: 0, ok: true, spawn: true });
-        b.hp = Math.round(b.hp);
-        if (b.owner === world.me) world.alert(world.me, `${b.name} complete`, b.cx, b.cy);
-        if (selected === b) { renderCommands(); drawPortrait(); }
-      }
-    }
-  }
 
-  function updateTraining(dt) {
-    for (const b of world.buildings) {
-      if (!b.def.trains || !b.queue.length || !b.built || b.researching) continue;
-      const ut = UNIT_TYPES[b.queue[0]];
-      b.trainT += dt;
-      if (b.trainT >= ut.trainTime) {
-        let spot = world.freeTileAround(b, b.cx, b.bottom + TILE);
-        if (spot < 0) { // ring full: closest free tile reachable from the ring
-          let ring = -1;
-          for (let y = b.ty - 1; y <= b.ty + b.h && ring < 0; y++) for (let x = b.tx - 1; x <= b.tx + b.w; x++)
-            if (b.adjacent(x, y) && x >= 0 && y >= 0 && x < world.W && y < world.H && world.walk[y * world.W + x]) { ring = y * world.W + x; break; }
-          if (ring >= 0) spot = world.nearestFreeTile(ring % world.W, (ring / world.W) | 0, null, ring);
-        }
-        if (spot < 0) { b.trainT = ut.trainTime; continue; } // wait for room
-        const p = world.spawnUnit(b.queue[0], spot, b.owner); p.dir = 4;
-        if (b.owner.stats) b.owner.stats.unitsTrained++;
-        applyRally(p, b);
-        b.queue.shift(); b.trainT = 0;
-        if (b.owner === world.me) markers.push({ x: p.x, y: p.y, t: 0, ok: true, spawn: true });
-      }
-    }
-  }
 
   // ---------- rendering ----------
   function drawBuilding(b) {
@@ -1895,19 +1391,10 @@
   let gameOver = false, victoryT = 0;
   // A side is beaten when it has no unit left and no way to get one back
   // (nothing in training and no town hall / barracks able to pay for a new unit).
-  function outOfTheGame(pl) {
-    if (world.units.some(u => u.owner === pl && u.alive)) return false;
-    if (world.buildings.some(b => b.owner === pl && b.queue && b.queue.length)) return false;
-    const f = world.food(pl);
-    return !world.buildings.some(b => b.owner === pl && b.built && b.def.trains && b.def.trains.some(t => {
-      const ut = UNIT_TYPES[t];
-      return pl.gold >= ut.cost.gold && pl.wood >= ut.cost.wood && f.used < f.supply && (!ut.requires || world.hasBuilt(pl, ut.requires));
-    }));
-  }
   function checkVictory(dt) {
     if (gameOver || world.players.length < 2 || (victoryT += dt) < 1) return;
     victoryT = 0;
-    for (const pl of world.players) if (!pl.defeated && outOfTheGame(pl)) pl.defeated = true;
+    world.updateDefeats();
     const me = world.me, foes = world.players.filter(p => p !== me);
     if (me.defeated || foes.every(p => p.defeated)) {
       gameOver = true;
@@ -1961,7 +1448,7 @@
       settings: { ...settings }, W: w.W, H: w.H, seed: w.seed, time: w.time, counts: w.counts,
       map: Array.from(w.map).join(','),
       players: w.players.map(p => ({ name: p.name, team: p.team, human: p.human, gold: p.gold, wood: p.wood, defeated: p.defeated, stats: p.stats, researched: p.researched || {},
-        ai: p.ai ? { type: p.ai instanceof StrategicAI ? 'ai' : 'passive', state: p.ai.save ? p.ai.save() : null } : null })),
+        ai: p.ai ? { type: p.ai instanceof StrategyAI ? 'strategy' : p.ai instanceof HardcoreAI ? 'hardcore' : p.ai instanceof StrategicAI ? 'ai' : 'passive', state: p.ai.save ? p.ai.save() : null } : null })),
       buildings: w.buildings.filter(b => !b.removed).map(b => ({ id: b.id, type: b.type, tx: b.tx, ty: b.ty, owner: b.owner ? b.owner.id : null,
         hp: b.hp, built: b.built, progress: b.progress, queue: b.queue, trainT: b.trainT, upgrading: b.upgrading, researching: b.researching, gold: b.gold, maxGold: b.maxGold, inForest: !!b.inForest,
         rally: !b.rally ? null : b.rally.kind === 'mine' ? { kind: 'mine', mine: b.rally.mine.id } : { kind: b.rally.kind, tile: b.rally.tile } })),
@@ -2032,16 +1519,14 @@
     }
     d.players.forEach((p, i) => {
       if (!p.ai || !AI_TYPES[p.ai.type]) return;
-      const P = w.players[i]; P.ai = new AI_TYPES[p.ai.type](w, P, { level: p.ai.state && p.ai.state.level });
+      const P = w.players[i];
+      P.ai = p.ai.type === 'strategy' ? makeAI(w, P, { kind: 'strategy', strategy: p.ai.state.strategy }) : new AI_TYPES[p.ai.type](w, P, { level: p.ai.state && p.ai.state.level });
       if (p.ai.state && P.ai.load) P.ai.load(p.ai.state, id => U.get(id), id => B.get(id));
     });
     w.decals = d.decals || [];
     // install
     world = w;
-    world.onTilesChanged = redrawTiles;
-    world.onBuildingDestroyed = b => { if (selected === b) select(null); };
-    world.onUpgraded = onUpgraded;
-    world.onAlert = showAlert; world.onResearched = b => { if (selected && (selected === b || isUnit(selected))) renderCommands(); }; world.mineKnown = b => !fogOn() || fog.explored[b.ty * world.W + b.tx] === 1;
+    hookWorld();
     renderMapCanvas();
     resetFog();
     if (d.fog && d.fog.length === fog.explored.length) for (let i = 0; i < fog.explored.length; i++) fog.explored[i] = d.fog.charCodeAt(i) === 49 ? 1 : 0;
@@ -2105,22 +1590,10 @@
   let last = performance.now();
   const sim = { speed: 1 };
   function simulate(dt) {
-    world.time += dt;
-    world.simulating = true; // orders given by the game itself (not by the player) keep guard duties
-    for (const u of [...world.units]) u.update(dt);
-    for (const pl of world.players) if (pl.ai) pl.ai.update(dt);
-    world.simulating = false;
+    world.step(dt);        // the shared simulation (js/world.js)
     checkVictory(dt);
-    world.updateMines();
-    world.updateDecals(dt);
-    world.updateMissiles(dt);
     updateFog(dt);
     fadeFog(dt);
-    updateTraining(dt);
-    updateConstruction(dt);
-    world.updateTowers(dt);
-    world.updateUpgrades(dt);
-    world.updateResearch(dt);
   }
   function loop(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
@@ -2165,13 +1638,43 @@
     easy: 'Slow to react, one barracks, small late attacks. Good to learn the game.',
     medium: 'Scouts, builds a tower, focuses its attacks, regroups and retreats when beaten.',
     hard: 'Fast economy, expands, larger waves with knights, healing and cannon towers.',
+    custom: 'A strategy found in the AI lab (optimizer page) or imported from a JSON file.',
+    hardcore: 'Plays like a human: reads the map, holds a choke point, expands early, adapts its army, raids your peasants and attacks by side roads.',
   };
   function showView(v) { for (const el of startScreen.querySelectorAll('.start-view')) el.hidden = el.dataset.view !== v; if (v === 'load') renderSlots(); }
   function setDiff(d) {
     settings.difficulty = d;
     for (const b of startScreen.querySelectorAll('[data-diff]')) b.classList.toggle('on', b.dataset.diff === d);
     $('#diffText').textContent = DIFF_TEXT[d];
+    $('#customBox').hidden = d !== 'custom';
+    if (d === 'custom') renderStrategies();
   }
+  // ---------- strategies (shared with the AI lab through the browser storage, or JSON files) ----------
+  const STRAT_KEY = 'peons-strategies';
+  function loadStrategies() { try { return JSON.parse(localStorage.getItem(STRAT_KEY) || '[]'); } catch (e) { return []; } }
+  function saveStrategies(list) { try { localStorage.setItem(STRAT_KEY, JSON.stringify(list)); } catch (e) { toast('Browser storage not available'); } }
+  function renderStrategies() {
+    const list = loadStrategies(), sel = $('#stratSel'), cur = sel.value;
+    sel.innerHTML = `<option value="-1">Default (Hardcore genes)</option>` + list.map((s, i) =>
+      `<option value="${i}">${(s.name || 'Strategy ' + (i + 1)).replace(/</g, '&lt;')}${s.meta && s.meta.fitness != null ? ' · fitness ' + (+s.meta.fitness).toFixed(2) : ''}</option>`).join('');
+    if (cur !== '' && sel.querySelector(`option[value="${cur}"]`)) sel.value = cur; else if (list.length) sel.value = String(list.length - 1);
+  }
+  function currentStrategy() {
+    const i = +$('#stratSel').value, list = loadStrategies();
+    return list[i] || { name: 'Default', genes: GENE_DEFAULTS };
+  }
+  $('#stratImport').addEventListener('click', () => $('#stratFile').click());
+  $('#stratFile').addEventListener('change', e => {
+    const f = e.target.files[0]; if (!f) return;
+    f.text().then(t => {
+      const d = JSON.parse(t), arr = Array.isArray(d) ? d : d.strategies || [d];
+      const ok = arr.filter(x => x && x.genes);
+      if (!ok.length) throw new Error('no strategy in this file');
+      const list = loadStrategies(); for (const x of ok) list.push({ name: x.name || f.name.replace(/\.json$/, ''), genes: clampGenes(x.genes), meta: x.meta || {} });
+      saveStrategies(list); renderStrategies(); toast(`${ok.length} strateg${ok.length > 1 ? 'ies' : 'y'} imported`);
+    }).catch(err => toast('Import failed: ' + err.message));
+    e.target.value = '';
+  });
   function showStart() { showView('main'); startScreen.classList.add('show'); if (world && !paused) setPaused(true); }
   function hideStart() { startScreen.classList.remove('show'); }
   startScreen.addEventListener('click', e => {

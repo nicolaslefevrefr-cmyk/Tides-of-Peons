@@ -43,7 +43,11 @@ const BUILDING_TYPES = {
   },
   townhall: {
     name: 'Town Hall', sheet: 'buildings', size: 4, rect: [270, 17, 119, 104], hall: true, trains: ['peon'],
-    half: [270, 154, 111, 95], ...fromRules('townhall'),
+    half: [270, 154, 111, 95], upgrades: ['keep'], ...fromRules('townhall'),
+  },
+  keep: { // upgraded town hall: more gold per trip, unlocks the stables
+    name: 'Keep', sheet: 'buildings', size: 4, rect: [5, 5, 122, 118], hall: true, trains: ['peon'],
+    half: [8, 145, 119, 106], upgradeOnly: true, ...fromRules('keep'), goldBonus: 10,
   },
   // The 3rd column of the second-to-last row is the oil refinery; the barracks is the 4th one.
   // Swap to [206, 458, 95, 95] to use the 3rd column instead.
@@ -195,14 +199,73 @@ function placeBuildings(world, rnd, nMines, players, gen) {
     if (!pl) return;
     const base = gen.bases[k] || gen.bases[0];
     const h = place('townhall', (x, y) => Math.hypot(x - base.x, y - base.y) < W * 0.2, pl, closestTo(base.x, base.y, 4));
-    if (!h) return;
-    halls.push(h);
-    // home mine: close, but at least HALL_MINE_GAP tiles away, preferably towards the map centre
-    const toCentre = (x, y) => Math.hypot(x - W / 2, y - H / 2) < Math.hypot(h.cx / TILE - W / 2, h.cy / TILE - H / 2) + 4;
-    const m = place('mine', (x, y) => near(h, 7, 11)(x, y) && toCentre(x, y)) || place('mine', near(h, 6, 14));
-    if (m) mines.push(m);
+    if (h) halls.push(h);
   });
   if (!halls.length) return null;
+
+  // walking distance (in tiles) from each town hall, through grass and dirt only
+  const walkDist = h => {
+    const d = new Float32Array(W * H).fill(Infinity), q = [];
+    for (let y = h.ty - 1; y <= h.ty + h.h; y++) for (let x = h.tx - 1; x <= h.tx + h.w; x++) {
+      const i = y * W + x; if (x >= 0 && y >= 0 && x < W && y < H && world.walk[i] && h.adjacent(x, y)) { d[i] = 0; q.push(i); }
+    }
+    for (let qi = 0; qi < q.length; qi++) {
+      const i = q[qi], x = i % W, y = (i / W) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const j = ny * W + nx; if (!world.walk[j] || d[j] <= d[i] + 1) continue;
+        if (dx && dy && (!world.walk[y * W + nx] || !world.walk[ny * W + x])) continue;
+        d[j] = d[i] + 1; q.push(j);
+      }
+    }
+    return d;
+  };
+  // walking distance to a mine footprint (its closest free neighbour)
+  const mineDist = (d, x, y) => {
+    let best = Infinity;
+    for (let yy = y - 1; yy <= y + 3; yy++) for (let xx = x - 1; xx <= x + 3; xx++)
+      if (xx >= 0 && yy >= 0 && xx < W && yy < H) best = Math.min(best, d[yy * W + xx]);
+    return best;
+  };
+  // room for a future town hall next to a mine (for the expansion)
+  const hallRoom = (mx, my) => {
+    for (let y = my - 9; y <= my + 9; y++) for (let x = mx - 9; x <= mx + 9; x++) {
+      if (!okFoot(x, y, 4)) continue;
+      const g = Math.max(Math.max(mx - (x + 4), x - (mx + 3)), Math.max(my - (y + 4), y - (my + 3)));
+      if (g >= HALL_MINE_GAP && g <= 6) return true;
+    }
+    return false;
+  };
+  const dists = halls.map(walkDist);
+  const center = [W / 2, H / 2];
+  // every side gets the same deal: a sheltered home mine and a second mine close by, on its own side
+  halls.forEach((h, k) => {
+    const hx = h.cx / TILE, hy = h.cy / TILE;
+    // the enemy side: the other halls (or the map centre)
+    const foes = halls.filter(o => o !== h);
+    const fx = foes.length ? foes.reduce((s, o) => s + o.cx / TILE, 0) / foes.length : center[0];
+    const fy = foes.length ? foes.reduce((s, o) => s + o.cy / TILE, 0) / foes.length : center[1];
+    const ex = fx - hx, ey = fy - hy, el = Math.hypot(ex, ey) || 1;
+    const front = (x, y) => ((x - hx) * ex + (y - hy) * ey) / el / (Math.hypot(x - hx, y - hy) || 1); // 1 = towards the enemy
+    const mine = (lo, hi, maxFront) => place('mine', (x, y) => near(h, lo, hi)(x, y) && front(x, y) <= maxFront);
+    // 1. home mine: right next to the hall, behind it or on a side (never in front)
+    const m1 = mine(6.5, 8, 0.2) || mine(6.5, 9, 0.5) || place('mine', near(h, 6, 12));
+    if (m1) mines.push(m1);
+    // 2. second mine: 12-22 tiles of walking, clearly closer to us than to any enemy, with room for a hall
+    const own = dists[k], others = dists.filter((_, j) => j !== k);
+    const ok2 = (x, y, maxFront) => {
+      const cx = Math.floor(x - 1.5), cy = Math.floor(y - 1.5);
+      const dOwn = mineDist(own, cx, cy);
+      if (!(dOwn >= 12 && dOwn <= 22)) return false;
+      if (others.some(o => mineDist(o, cx, cy) < dOwn * 1.6 + 6)) return false;
+      if (m1 && Math.hypot(x - m1.cx / TILE, y - m1.cy / TILE) < 9) return false;
+      return front(x, y) <= maxFront && hallRoom(cx, cy);
+    };
+    const m2 = place('mine', (x, y) => ok2(x, y, 0.55)) || place('mine', (x, y) => ok2(x, y, 0.85));
+    if (m2) { m2.second = true; mines.push(m2); }
+    h.homeMines = [m1, m2].filter(Boolean);
+  });
+  halls.fair = halls.every(h => h.homeMines.length === 2); // both sides have their two mines
   // every side starts the same way: a town hall only (the peasant is added by the game)
 
   // mines in the forest clearings (closed in by trees)

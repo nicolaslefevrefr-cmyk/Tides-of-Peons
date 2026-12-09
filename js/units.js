@@ -508,6 +508,7 @@ class Unit {
       return;
     }
     if (this.def.mana) this.mana = Math.min(this.maxMana, this.mana + this.def.mana.regen * dt);
+    this.watchdog(dt);
     if (this.casting) { this.updateCasting(dt); return; }
     if (this.autoHeal) { this.scanHeal(dt); if (this.casting) return; }
     if (this.healTarget) { this.updateHeal(dt); this.updateMove(dt); return; }
@@ -549,6 +550,9 @@ class Unit {
         const other = w.unitById(occ);
         if (t && t.tile !== undefined && this.path.length === 1 && other && !other.busy) { this.stop(); } // destination taken: stay here
         else {
+          // anti-jam 1: an idle unit of ours standing in the way steps aside
+          if (other && other.owner === this.owner && other.canStepAside() && this.wait === 0)
+            other.stepAside([this.tile, next, ...this.path.slice(1, 4)]);
           this.wait += dt;
           if (this.wait > 0.35) {
             this.wait = 0;
@@ -584,6 +588,59 @@ class Unit {
         this.wait += dt;
         if (this.wait > 0.5) { this.wait = 0; if (!this.onBlocked(t) && !this.repath(true)) this.repath(false); }
       }
+    }
+  }
+
+  // ---------- anti-jam ----------
+  // an idle unit can be asked to make room
+  canStepAside() {
+    return this.alive && !this.dying && !this.inside && !this.moving && !this.attackTarget && !this.casting &&
+      !this.chop && !this.repairing && !this.swinging();
+  }
+  stepAside(avoid) {
+    const w = this.world, W = w.W, bad = new Set(avoid);
+    let best = -1, bd = Infinity;
+    for (let r = 1; r <= 3 && best < 0; r++)
+      for (let y = this.ty - r; y <= this.ty + r; y++) for (let x = this.tx - r; x <= this.tx + r; x++) {
+        if (x < 0 || y < 0 || x >= W || y >= w.H) continue;
+        const i = y * W + x;
+        if (bad.has(i) || !w.walk[i] || w.occ[i] || w.comp[i] !== w.comp[this.tile]) continue;
+        // prefer spots away from the units that need to pass
+        let d = Math.hypot(x - this.tx, y - this.ty);
+        for (const a of avoid) d -= Math.hypot(x - a % W, y - ((a / W) | 0)) * 0.3;
+        if (d < bd) { bd = d; best = i; }
+      }
+    if (best < 0) return false;
+    const work = this.job && this.workSnapshot ? this.workSnapshot() : null; // a worker goes back to its job afterwards
+    const sim = w.simulating; w.simulating = true; // keeps guard duties
+    const ok = this.orderMove(best % W, (best / W) | 0);
+    w.simulating = sim;
+    if (work && (work.job || work.move !== undefined)) this.retryWork = { t: 0.6, r: work };
+    return ok;
+  }
+  // anti-jam 2: a unit that wants to move but has not moved for a while tries harder, step by step
+  watchdog(dt) {
+    const wd = this.wd || (this.wd = { t: 0, tile: this.tile, n: 0 });
+    if ((wd.t += dt) < 2) return;
+    wd.t = 0;
+    const wants = (this.path.length > 0 || (this.target && !this.swinging())) && !this.inside && !this.dying && !this.casting;
+    if (!wants || this.tile !== wd.tile || this.step) { wd.n = 0; wd.tile = this.tile; return; }
+    wd.n++;
+    const w = this.world, W = w.W;
+    if (wd.n === 2) { // 4 s: clear the way around us, look for another way
+      for (const u of w.units) if (u !== this && u.owner === this.owner && cheb(W, u.tile, this.tile) <= 1 && u.canStepAside()) u.stepAside([this.tile, ...this.path.slice(0, 3)]);
+      this.repath(true) || this.repath(false);
+    } else if (wd.n === 4) { // 8 s: settle for a nearby free tile, or start the job again
+      if (this.job && this.resumeWork) { const r = this.workSnapshot(); const sim = w.simulating; w.simulating = true; this.stop(); this.resumeWork(r); w.simulating = sim; }
+      else if (this.target && this.target.tile !== undefined) {
+        const i = w.nearestFreeTile(this.target.tile % W, (this.target.tile / W) | 0, this);
+        if (i >= 0 && i !== this.target.tile) { this.target = { tile: i }; this.repath(false); }
+      }
+    } else if (wd.n >= 6) { // 12 s: give up (a worker tries its job again a bit later)
+      const r = this.job && this.workSnapshot ? this.workSnapshot() : null;
+      const sim = w.simulating; w.simulating = true; this.stop(); w.simulating = sim;
+      if (r && (r.job || r.move !== undefined)) this.retryWork = { t: 1 + Math.random() * 2, r };
+      wd.n = 0;
     }
   }
 
@@ -795,8 +852,10 @@ class Peon extends Unit {
         if (this.job && this.job.kind === 'wood') return this.nextTree();
         return;
       }
-      this.owner[this.carry.kind] += this.carry.amount;
-      if (this.owner.stats) this.owner.stats[this.carry.kind] += this.carry.amount;
+      // a keep adds gold to every load (Warcraft II: +10)
+      const amount = this.carry.amount + (this.carry.kind === 'gold' && b.def.goldBonus ? b.def.goldBonus : 0);
+      this.owner[this.carry.kind] += amount;
+      if (this.owner.stats) this.owner.stats[this.carry.kind] += amount;
       this.carry = null;
       return this.hide(b, HALL_TIME);
     }
@@ -864,6 +923,7 @@ class Peon extends Unit {
       this.insideT -= dt; if (this.insideT <= 0) this.exit();
       return;
     }
+    if (this.retryWork && !this.moving && !this.dying && (this.retryWork.t -= dt) <= 0) { const r = this.retryWork.r; this.retryWork = null; this.resumeWork(r); }
     // a peasant pulled into a fight goes back to work once it is over
     if (this.afterFight && !this.attackTarget && !this.moving && !this.dying) { const r = this.afterFight; this.afterFight = null; this.leash = null; this.resumeWork(r); }
     if (this.autoRepair && !this.dying) this.scanRepair(dt);

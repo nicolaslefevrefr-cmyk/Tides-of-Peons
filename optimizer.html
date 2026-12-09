@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Tides of Peons — AI lab</title>
+  <meta name="theme-color" content="#2a1c0e">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/optimizer.css?v=23">
+</head>
+<body>
+  <header class="top">
+    <a class="back" href="index.html">‹ Game</a>
+    <h1>AI lab <small>strategy optimizer</small></h1>
+    <div class="status"><span id="stState" class="pill">Idle</span><span id="stGen">—</span></div>
+  </header>
+
+  <main class="grid">
+    <!-- controls -->
+    <section class="card controls">
+      <h2>Run</h2>
+      <div class="btns">
+        <button id="btnStart" class="btn primary">Start</button>
+        <button id="btnPause" class="btn" disabled>Pause</button>
+        <button id="btnStop" class="btn" disabled>Stop</button>
+      </div>
+      <details open>
+        <summary>Evolution</summary>
+        <label>Population <input id="cfgPop" type="number" min="4" max="60" value="12"></label>
+        <label>Generations <input id="cfgGens" type="number" min="1" max="500" value="20"></label>
+        <label>Games per strategy / generation <input id="cfgGames" type="number" min="1" max="40" value="4"></label>
+        <label>Elites kept <input id="cfgElite" type="number" min="0" max="20" value="2"></label>
+        <label>Mutation rate <input id="cfgMutRate" type="number" min="0" max="1" step="0.05" value="0.25"></label>
+        <label>Mutation strength <input id="cfgMutStr" type="number" min="0.01" max="1" step="0.01" value="0.2"></label>
+        <label>Starting point
+          <select id="cfgStart"><option value="default">Hardcore genes + variations</option><option value="random">Random strategies</option><option value="saved">Saved strategies + variations</option></select></label>
+      </details>
+      <details open>
+        <summary>Opponents</summary>
+        <div class="checks">
+          <label><input type="checkbox" class="opp" value="easy"> Easy</label>
+          <label><input type="checkbox" class="opp" value="medium" checked> Medium</label>
+          <label><input type="checkbox" class="opp" value="hard" checked> Hard</label>
+          <label><input type="checkbox" class="opp" value="hardcore" checked> Hardcore</label>
+          <label><input type="checkbox" class="opp" value="champions" checked> Hall of fame (self-play)</label>
+        </div>
+      </details>
+      <details>
+        <summary>Games</summary>
+        <label>Map size <select id="cfgSize"><option value="32">32 × 32</option><option value="48">48 × 48</option><option value="64" selected>64 × 64</option></select></label>
+        <label>Max game time (min) <input id="cfgMaxTime" type="number" min="5" max="60" value="22"></label>
+        <label>Forest <input id="cfgForest" type="number" min="0.15" max="0.65" step="0.01" value="0.42"></label>
+        <label>Gold mines <input id="cfgMines" type="number" min="2" max="10" value="5"></label>
+        <label>Time step <select id="cfgDt"><option value="0.05" selected>0.05 s (as in the game)</option><option value="0.1">0.1 s (faster, less exact)</option></select></label>
+        <label>Parallel workers <input id="cfgWorkers" type="number" min="1" max="32" value="4"></label>
+      </details>
+      <details>
+        <summary>Save / load</summary>
+        <div class="btns col">
+          <button id="btnExportRun" class="btn">Export the run (JSON)</button>
+          <button id="btnImportRun" class="btn">Import a run</button>
+          <input id="fileRun" type="file" accept=".json" hidden>
+          <button id="btnReset" class="btn danger">Clear the run</button>
+        </div>
+      </details>
+      <p class="note">Each strategy plays full games without screen in Web Workers (the same engine as the game). Fitness: win = 1 (+ up to 0.25 when fast), loss = 0, time out = share of the remaining material × 0.8.</p>
+    </section>
+
+    <!-- progress -->
+    <section class="card kpis">
+      <div class="kpi"><b id="kGames">0</b><span>games played</span></div>
+      <div class="kpi"><b id="kRate">—</b><span>games / min</span></div>
+      <div class="kpi"><b id="kEta">—</b><span>time left (estimate)</span></div>
+      <div class="kpi"><b id="kBest">—</b><span>best fitness</span></div>
+      <div class="kpi"><b id="kWin">—</b><span>best win rate</span></div>
+      <div class="kpi"><b id="kDiv">—</b><span>diversity</span></div>
+      <div class="bar"><i id="genBar"></i><span id="genBarTxt">—</span></div>
+      <div class="workers" id="workers"></div>
+    </section>
+
+    <section class="card chart">
+      <h2>Fitness per generation <small>best · mean · worst</small></h2>
+      <canvas id="chFit" height="220"></canvas>
+    </section>
+    <section class="card chart">
+      <h2>Best strategy: win rate per opponent</h2>
+      <canvas id="chOpp" height="220"></canvas>
+    </section>
+
+    <section class="card wide">
+      <h2>Population <small id="popInfo"></small></h2>
+      <div class="table-wrap"><table id="popTable"></table></div>
+    </section>
+
+    <section class="card wide">
+      <h2>Genes of the population <small>each row a strategy (best first), each column a gene, from low (dark) to high (bright)</small></h2>
+      <canvas id="chGenes" height="260"></canvas>
+    </section>
+
+    <section class="card detail">
+      <h2>Selected strategy <small id="selName">—</small></h2>
+      <div id="selStats" class="sel-stats"></div>
+      <div id="selGenes" class="genes"></div>
+      <div class="btns">
+        <button id="btnSend" class="btn primary" disabled>Use in the game</button>
+        <button id="btnExport" class="btn" disabled>Export JSON</button>
+        <button id="btnValidate" class="btn" disabled>Validate (20 games / opponent)</button>
+        <button id="btnRename" class="btn" disabled>Rename</button>
+      </div>
+      <div id="validation" class="validation"></div>
+    </section>
+
+    <section class="card">
+      <h2>Hall of fame <small>best strategies ever (≥ 8 games)</small></h2>
+      <div id="hof" class="hof"></div>
+      <h2 class="mt">In the game <small>strategies sent to the game (same browser)</small></h2>
+      <div id="sent" class="hof"></div>
+    </section>
+
+    <section class="card wide">
+      <h2>Last games</h2>
+      <div class="table-wrap short"><table id="logTable"></table></div>
+    </section>
+  </main>
+
+  <script src="js/rules.js?v=23"></script>
+  <script src="js/teams.js?v=23"></script>
+  <script src="js/tiledata.js?v=23"></script>
+  <script src="js/worldgen.js?v=23"></script>
+  <script src="js/unitframes.js?v=23"></script>
+  <script src="js/units.js?v=23"></script>
+  <script src="js/buildings.js?v=23"></script>
+  <script src="js/ai.js?v=23"></script>
+  <script src="js/optimizer.js?v=23"></script>
+</body>
+</html>

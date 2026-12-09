@@ -20,17 +20,18 @@ const RULES = {
   },
   buildings: {
     townhall:   { hp: 1200, armor: 20, sight: 4, gold: 1200, wood: 800, oil: 0, time: 255, food: 1 },
-    keep:       { hp: 1400, armor: 20, sight: 6, gold: 2000, wood: 1000, oil: 200, time: 200 },
+    // keep: upgraded from the town hall (needs a barracks); +10 gold per trip, unlocks the stables
+    keep:       { hp: 1400, armor: 20, sight: 6, gold: 2000, wood: 1000, oil: 200, time: 200, requires: 'barracks', goldBonus: 10 },
     castle:     { hp: 1600, armor: 20, sight: 9, gold: 2500, wood: 1200, oil: 500, time: 200 },
     farm:       { hp: 400, armor: 20, sight: 3, gold: 500, wood: 250, oil: 0, time: 100, food: 4 },
     barracks:   { hp: 800, armor: 20, sight: 3, gold: 700, wood: 450, oil: 0, time: 200 },
     lumbermill: { hp: 600, armor: 20, sight: 3, gold: 600, wood: 450, oil: 0, time: 150 },
     // blacksmith: sword and shield upgrades; needed for knights (no stables yet) and cannon towers
-    // stables: trains knights (the original also needs a Keep, which this game does not have yet)
-    stables: { hp: 500, armor: 20, sight: 3, gold: 1000, wood: 300, oil: 0, time: 150 },
+    // stables: trains knights; needs a keep
+    stables: { hp: 500, armor: 20, sight: 3, gold: 1000, wood: 300, oil: 0, time: 150, requires: 'keep' },
     blacksmith: { hp: 775, armor: 20, sight: 3, gold: 800, wood: 450, oil: 0, time: 200 },
-    // stables: trains knights (the original also needs a Keep, which this game does not have yet)
-    stables: { hp: 500, armor: 20, sight: 3, gold: 1000, wood: 300, oil: 0, time: 150 },
+    // stables: trains knights; needs a keep
+    stables: { hp: 500, armor: 20, sight: 3, gold: 1000, wood: 300, oil: 0, time: 150, requires: 'keep' },
     blacksmith: { hp: 775, armor: 20, sight: 3, gold: 800, wood: 450, oil: 100, time: 200 },
     stables:    { hp: 500, armor: 20, sight: 3, gold: 1000, wood: 300, oil: 0, time: 150 },
     church:     { hp: 700, armor: 20, sight: 3, gold: 900, wood: 500, oil: 0, time: 175 },
