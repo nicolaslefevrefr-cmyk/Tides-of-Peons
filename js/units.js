@@ -40,7 +40,15 @@ const UNIT_TYPES = {
     hitFrame: 2,
     attackFrameTime: 0.13, attackCycle: 1.0,
     ...unitRules('knight'),
-    worker: false, retaliate: true, autoAcquire: true, organic: true, spells: ['healing'],
+    worker: false, retaliate: true, autoAcquire: true, organic: true, spells: ['healing', 'holyvision'],
+  },
+  ballista: {
+    name: 'Ballista', sheet: 'ballista', frames: UNIT_FRAMES.ballista, cls: 'Unit', ph: 'BAL',
+    anims: { stand: [0], walk: [0, 1], attack: [2, 3, 3, 3, 3, 3, 3], death: [3] }, // aim, release, then reload
+    hitFrame: 1, missile: 'bolt',
+    attackFrameTime: 0.35, attackCycle: 3.5,
+    ...unitRules('ballista'),
+    worker: false, retaliate: true, autoAcquire: true, organic: false, machine: true, corpseTime: 1.2, power: 0.15,
   },
   archer: {
     name: 'Archer', sheet: 'archer', frames: UNIT_FRAMES.archer, cls: 'Unit', ph: 'ARC',
@@ -59,6 +67,8 @@ const CANNON_IMPACT_FRAMES = [[8, 45, 18, 16], [43, 40, 23, 22], [84, 44, 23, 17
 const MISSILE_TYPES = {
   cannonball: { sheet: 'missiles', speed: 700, ballistic: true, arc: 0, frames: CANNONBALL_FRAMES, impact: CANNON_IMPACT_FRAMES },
   arrow: { sheet: 'missiles', speed: 420, frames: [[821, 116, 3, 30], [852, 120, 21, 23], [888, 131, 30, 3], [931, 121, 23, 21], [981, 116, 3, 30]] },
+  // ballista bolt: the tower's arrow, faster, with splash damage around the target
+  bolt: { sheet: 'missiles', speed: 520, splash: 0.25, frames: [[821, 116, 3, 30], [852, 120, 21, 23], [888, 131, 30, 3], [931, 121, 23, 21], [981, 116, 3, 30]] },
 };
 const DEATH_FRAME_TIME = 0.45, CORPSE_TIME = 10;
 
@@ -179,6 +189,25 @@ function upgradedStats(player, type, base) {
   }
   return (cache[key] = s);
 }
+// group tactics: lower score = preferred target
+const TACTIC_LOCK = 3; // seconds a chosen target is kept at least
+const TACTIC_RULES = ['none', 'nearest', 'weakest', 'strongest', 'ranged'];
+function tacticScore(rule, e, d) {
+  const s = e.stats || {}, hit = (s.damage || 0) + (s.piercing || 0);
+  switch (rule) {
+    case 'weakest': return e.hp + d * 0.1;                        // fewest hit points left
+    case 'strongest': return -(e.hp * Math.max(1, hit)) + d * 0.1; // most hit points x damage
+    case 'ranged': return ((s.range || 1) > 1 || e.def.spells ? 0 : 100) + d; // archers and casters first
+    default: return d;                                            // nearest
+  }
+}
+// how much better another target must score before the group switches
+function tacticMargin(rule, cur) {
+  const s = cur.stats || {}, hit = (s.damage || 0) + (s.piercing || 0);
+  if (rule === 'weakest') return Math.max(5, cur.hp * 0.3);
+  if (rule === 'strongest') return Math.max(50, cur.hp * Math.max(1, hit) * 0.3);
+  return 2.5; // nearest / ranged: at least 2-3 tiles closer
+}
 function rollDamage(stats, target) {
   const base = Math.max(0, stats.damage - target.armor) + stats.piercing;
   return Math.max(1, Math.round(base * (RULES.combat.minDamageShare + Math.random() * (1 - RULES.combat.minDamageShare))));
@@ -230,12 +259,22 @@ class Unit {
   // ---------- Healing (knights) ----------
   // Healing is channelled: 1 hit point every healTime seconds (6 mana each). The knight does not
   // fight while healing, and automatic healing only starts when it is not fighting.
+  // Holy Vision: 70 mana, any spot of the map (even unexplored) is revealed for a few seconds
+  canVision() { return !!(this.def.spells && this.def.spells.includes('holyvision') && this.world.hasResearched(this.owner, 'holyvision')); }
+  castVision(tx, ty) {
+    const R = RULES.research.holyvision;
+    if (!this.alive || !this.canVision() || this.mana < R.mana) return false;
+    this.mana -= R.mana;
+    this.world.addVision(this.owner, tx + 0.5, ty + 0.5);
+    this.world.heals.push({ x: this.x, y: this.y - 8, t: 0 });
+    return true;
+  }
   canHeal() { return !!(this.def.spells && this.def.spells.includes('healing') && this.world.hasResearched(this.owner, 'healing')); }
   healable(u) {
     return u && u instanceof Unit && u !== this && u.targetable && u.def.organic !== false && u.owner === this.owner && u.hp < u.maxHp;
   }
   orderHeal(u) {
-    if (!this.canHeal() || !this.healable(u)) return false;
+    if (!this.canHeal() || !this.healable(u) || this.mana < RULES.research.healing.minMana) return false;
     this.stop(); this.healTarget = u;
     return true;
   }
@@ -276,7 +315,7 @@ class Unit {
     if ((this.healScan += dt) < 0.5) return;
     this.healScan = 0;
     const R = RULES.research.healing;
-    if (!this.canHeal() || this.mana < R.manaPerHp || this.healTarget || this.casting || this.attackTarget || this.moving) return;
+    if (!this.canHeal() || this.mana < R.minMana || this.healTarget || this.casting || this.attackTarget || this.moving) return;
     let best = null, bd = Infinity;
     for (const u of this.world.units) {
       if (!this.healable(u)) continue;
@@ -342,6 +381,7 @@ class Unit {
     this.stop();
     if (keepAttackMove) { this.attackMove = am; this.resumeTarget = resume; }
     this.attackTarget = u; this.chaseT = 1;
+    this.playerTarget = this.world.simulating ? null : u; // the player's own choice: group tactics leave it alone
     return true;
   }
   // walk to (tx,ty) but fight any enemy met on the way
@@ -350,6 +390,66 @@ class Unit {
     if (ok) this.attackMove = this.target.tile;
     return ok;
   }
+  // ---------- group tactics ----------
+  // The player can give a group a rule for choosing enemies (world.squads[k] = {rule, focus}).
+  // To stay coherent, a chosen target is kept for TACTIC_LOCK seconds at least, and afterwards
+  // only given up for one that is clearly better (TACTIC_MARGIN), or when it dies / gets away.
+  squadTarget(avoid) {
+    const sq = this.squad != null && this.world.squads[this.squad];
+    if (!sq || !sq.rule || sq.rule === 'none' || !this.def.autoAcquire) return null;
+    const W = this.world.W, now = this.world.time, R = this.stats.sight + 1;
+    // melee units only pick enemies they can actually reach: a free tile next to them (or already there)
+    const melee = this.stats.range <= 1, w = this.world;
+    const reachable = e => {
+      if (!melee || cheb(W, this.tile, e.tile) <= 1) return true;
+      const ex = e.tx, ey = e.ty;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const x = ex + dx, y = ey + dy; if ((!dx && !dy) || x < 0 || y < 0 || x >= W || y >= w.H) continue;
+        const i = y * W + x; if (w.walk[i] && (!w.occ[i] || w.occ[i] === this.id)) return true;
+      }
+      return false;
+    };
+    const near = (e, r) => e && e !== avoid && e.targetable && e instanceof Unit && this.owner.hostile(e.owner) && cheb(W, this.tile, e.tile) <= r && reachable(e);
+    const score = e => tacticScore(sq.rule, e, cheb(W, this.tile, e.tile));
+    const lock = sq.focus ? sq : (this.tLock || (this.tLock = { target: null, since: 0 }));
+    const alive = lock.target && lock.target.targetable;
+    // the rule chooses among the enemies we can hit right away (in reach, or one step away);
+    // only when there is none does it look further, up to the sight range
+    const reach = this.stats.range + 1;
+    let best = null, bs = Infinity, close = false;
+    for (const e of this.world.units) {
+      if (!near(e, R)) continue;
+      const c = cheb(W, this.tile, e.tile) <= reach, s = score(e);
+      if ((c && !close) || (c === close && s < bs)) { bs = s; best = e; close = c; }
+    }
+    let cur = near(lock.target, R + 3) ? lock.target : null;
+    if (cur && close && cheb(W, this.tile, cur.tile) > reach) cur = null; // never walk past enemies to reach it
+    if (cur && now - lock.since < TACTIC_LOCK) return cur;
+    if (!best) return cur;
+    if (cur && bs > score(cur) - tacticMargin(sq.rule, cur)) return cur;   // not clearly better: keep it
+    // focus fire: a member far from the shared target fights locally without moving the group's target
+    if ((sq.focus && alive && !cur && now - lock.since < TACTIC_LOCK) || avoid) return best;
+    lock.target = best; lock.since = now;
+    return best;
+  }
+  // while fighting: switch to the tactic's target (never away from a target the player chose)
+  followTactic(dt) {
+    if ((this.tacT = (this.tacT || 0) + dt) < 0.5) return;
+    this.tacT = 0;
+    const cur = this.attackTarget, now = this.world.time;
+    if (this.playerTarget && this.playerTarget === cur && cur.targetable) return;
+    if (this.swinging() && this.swingT > 0) return;                  // never break a blow in the middle
+    const t = this.squadTarget();
+    if (!t || t === cur) return;
+    const reach = x => distTo(this, x) <= this.stats.range;
+    if (cur.targetable && reach(cur) && !reach(t)) return;            // keep hitting the enemy in front of us
+    if (cur.targetable && now - (this.tacSwitch ?? -9) < 2) return;  // and never hop around: 2 s per target at least
+    this.tacSwitch = now;
+    const sim = this.world.simulating; this.world.simulating = true;
+    this.orderAttack(t, true);
+    this.world.simulating = sim;
+  }
+
   // closest hostile unit within `radius` tiles
   findEnemy(radius) {
     let best = null, bd = Infinity;
@@ -411,6 +511,14 @@ class Unit {
     // units fight back against other units and against towers shooting at them
     if (this.def.retaliate && from && from.targetable && (from instanceof Unit || (from.def && from.def.attack)) &&
         (!this.attackTarget || !(this.attackTarget instanceof Unit)) && !this.moving && !this.casting) this.fightFrom(from, this.stats.sight + 7);
+    // a unit of a group with a tactic that cannot hit its chosen target answers whoever is hitting it
+    else if (this.squad != null && from instanceof Unit && from.targetable && this.attackTarget && this.attackTarget !== from && !this.casting &&
+        this.def.autoAcquire && cheb(this.world.W, this.tile, from.tile) <= this.stats.range &&
+        (!this.attackTarget.targetable || distTo(this, this.attackTarget) > this.stats.range) && !(this.playerTarget && this.playerTarget === this.attackTarget)) {
+      const sim = this.world.simulating; this.world.simulating = true;
+      this.orderAttack(from, true); if (this.tLock) { this.tLock.target = from; this.tLock.since = this.world.time; }
+      this.world.simulating = sim;
+    }
   }
   die() {
     const w = this.world;
@@ -421,11 +529,12 @@ class Unit {
     if (this.step) { if (w.occ[this.step.to] === this.id) w.occ[this.step.to] = 0; this.step = null; }
     w.occ[this.tile] = this.id;
     this.anim = 0;
+    if (this.def.machine) { w.impacts.push({ x: this.x, y: this.y - 6, t: 0 }); } // wrecked: a burst, no corpse
   }
   // current target is out of reach (crowd, walls...): fight something else nearby
   retarget() {
     const cur = this.attackTarget;
-    const e = this.findEnemy(this.stats.sight + 3);
+    const e = this.squadTarget(cur) || this.findEnemy(this.stats.sight + 3);
     if (e && e !== cur) { this.orderAttack(e, true); return true; }
     let best = null, bd = Infinity;
     for (const b of this.world.buildings) {
@@ -504,7 +613,7 @@ class Unit {
       this.deathT += dt;
       const release = this.def.anims.death.length * DEATH_FRAME_TIME + 0.6;
       if (before < release && this.deathT >= release && w.occ[this.tile] === this.id) w.occ[this.tile] = 0;
-      if (this.deathT > CORPSE_TIME) w.removeUnit(this);
+      if (this.deathT > (this.def.corpseTime || CORPSE_TIME)) w.removeUnit(this);
       return;
     }
     if (this.def.mana) this.mana = Math.min(this.maxMana, this.mana + this.def.mana.regen * dt);
@@ -518,6 +627,7 @@ class Unit {
     if (this.guard && this.guard.kind === 'hold' && this.attackTarget && cheb(this.world.W, this.tile, this.guard.post) > this.stats.sight + 2) {
       this.attackTarget = null; this.resumeTarget = null; this.path = []; this.target = null;
     }
+    if (this.attackTarget && this.squad != null) this.followTactic(dt);
     if (this.attackTarget && this.updateAttack(dt)) return;
     if (!this.attackTarget) this.updateIdleCombat(dt);
     if (this.guard) this.updateGuard();
@@ -530,7 +640,7 @@ class Unit {
     if (!this.def.autoAcquire || !(idle || this.attackMove >= 0)) return;
     if ((this.scanT += dt) < 0.5) return;
     this.scanT = 0;
-    const e = this.findEnemy(this.stats.sight);
+    const e = this.squadTarget() || this.findEnemy(this.stats.sight);
     if (e) { this.fightFrom(e, this.stats.sight + (this.attackMove >= 0 ? 10 : 7)); return; }
     if (idle && this.attackMove >= 0) { // resume the attack-move after a fight
       if (this.tile === this.attackMove || !this.orderAttackMove(this.attackMove % this.world.W, (this.attackMove / this.world.W) | 0)) this.attackMove = -1;
@@ -655,7 +765,7 @@ class Unit {
       const k = Math.min(A.death.length - 1, Math.floor(this.deathT / DEATH_FRAME_TIME));
       for (let i = k; i >= 0 && !f; i--) f = pick(A.death[i]); // some death rows only exist for a few directions
       if (!f) f = F[A.death[0]][0];
-      alpha = Math.min(1, (CORPSE_TIME - this.deathT) / 2.5);
+      alpha = Math.min(1, ((this.def.corpseTime || CORPSE_TIME) - this.deathT) / (this.def.corpseTime ? 1 : 2.5));
     } else if (this.swinging()) {
       const ft = this.def.attackFrameTime, n = A.attack.length;
       f = pick(A.attack[Math.min(n - 1, Math.floor(this.swingT / ft))]);

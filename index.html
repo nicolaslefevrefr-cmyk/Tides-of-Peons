@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="css/style.css?v=23">
+  <link rel="stylesheet" href="css/style.css?v=27">
 </head>
 <body>
   <!--BODY-->
@@ -19,6 +19,7 @@
     <button id="loadBtn" class="wc-btn icon-btn" aria-label="Load" title="Load"><svg viewBox="0 0 20 20"><path d="M2 6h6l2 2h8v9H2z M2 6V4h6"/></svg></button>
     <button id="optionsBtn" class="wc-btn icon-btn" aria-label="Options" title="Options"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3"/><path d="M10 1.5v3 M10 15.5v3 M1.5 10h3 M15.5 10h3 M4 4l2.1 2.1 M13.9 13.9L16 16 M4 16l2.1-2.1 M13.9 6.1L16 4"/></svg></button>
     <button id="pauseBtn" class="wc-btn" aria-label="Pause" aria-pressed="false"><span class="pause-icon">❚❚</span><span class="pause-txt"> Pause</span></button>
+    <button id="aiBtn" class="wc-btn ai-btn" aria-label="AI monitor" title="AI monitor (debug)">AI</button>
     </div>
     <div class="hud" aria-label="Resources">
       <span class="res"><canvas id="goldIcon" class="res-icon"></canvas><b id="goldVal">0</b></span>
@@ -30,6 +31,10 @@
 
   <main id="stage" class="wc-inset">
     <canvas id="view"></canvas>
+    <aside id="aiPanel" class="ai-panel wc-box" hidden aria-label="AI monitor">
+      <div class="aip-head"><b>AI monitor</b><select id="aipPlayer" aria-label="Computer player"></select><button id="aipClose" class="wc-btn" aria-label="Close">✕</button></div>
+      <div id="aipBody" class="aip-body"></div>
+    </aside>
 
     <div id="groups" class="groups" aria-label="Groups"></div>
     <div id="groupMenu" class="group-menu wc-box"></div>
@@ -110,7 +115,7 @@
       <button id="mainMenuBtn" class="wc-btn">Quit to main menu</button>
       <div id="worldInfo" class="world-info">—</div>
       <div class="ai-box"><b>AI status</b><span id="aiDebug">—</span></div>
-      <p class="version">Version 23</p>
+      <p class="version">Version 27</p>
     <p class="about">
       <b>How to play</b><br>
       Gold: select a peasant → Harvest → tap a gold mine. Lumber: Harvest → tap a forest. They keep going back and forth on their own.<br>
@@ -144,6 +149,7 @@
           <button class="wc-btn" data-diff="hard">Hard</button>
           <button class="wc-btn" data-diff="hardcore">Hardcore</button>
           <button class="wc-btn" data-diff="custom">Custom</button>
+          <button class="wc-btn" data-diff="commander">Commander</button>
         </div>
         <p id="diffText" class="diff-text"></p>
         <div id="customBox" class="custom-box wc-inset" hidden>
@@ -153,6 +159,16 @@
             <a class="wc-btn" href="optimizer.html">AI lab ›</a>
           </div>
           <input id="stratFile" type="file" accept=".json,application/json" hidden>
+        </div>
+        <div id="commanderBox" class="custom-box wc-inset" hidden>
+          <label class="field"><span>Personality</span><select id="persSel">
+            <option value="aggressive">Aggressive commander</option>
+            <option value="defensive">Defensive strategist</option>
+            <option value="opportunist">Opportunist</option>
+            <option value="balanced">Balanced</option>
+            <option value="random">Random</option>
+          </select></label>
+          <p class="diff-text" id="persText"></p>
         </div>
         <details class="settings wc-inset">
           <summary>Settings</summary>
@@ -177,24 +193,28 @@
         <button class="wc-btn load-file-btn">Load from a file</button>
         <button class="wc-btn" data-go="main">Back</button>
       </div>
-      <p class="version">Version 23</p>
+      <p class="version">Version 27</p>
     </div>
   </div>
   <!--/BODY-->
 
-  <script src="js/assets.js?v=23"></script>
-  <script src="js/rules.js?v=23"></script>
-  <script src="js/teams.js?v=23"></script>
-  <script src="js/tiledata.js?v=23"></script>
-  <script src="js/worldgen.js?v=23"></script>
-  <script src="js/unitframes.js?v=23"></script>
-  <script src="js/units.js?v=23"></script>
-  <script src="js/buildings.js?v=23"></script>
-  <script src="js/ai.js?v=23"></script>
-  <script src="js/world.js?v=23"></script>
-  <script src="js/app.js?v=23"></script>
+  <script src="js/assets.js?v=27"></script>
+  <script src="js/rules.js?v=27"></script>
+  <script src="js/teams.js?v=27"></script>
+  <script src="js/tiledata.js?v=27"></script>
+  <script src="js/worldgen.js?v=27"></script>
+  <script src="js/unitframes.js?v=27"></script>
+  <script src="js/units.js?v=27"></script>
+  <script src="js/buildings.js?v=27"></script>
+  <script src="js/ai/base.js?v=27"></script>
+  <script src="js/ai/scripted.js?v=27"></script>
+  <script src="js/ai/commander.js?v=27"></script>
+  <script src="js/ai/registry.js?v=27"></script>
+  <script src="js/world.js?v=27"></script>
+  <script src="js/app.js?v=27"></script>
+  <script src="js/ai/panel.js?v=27"></script>
   <script>
-    window.APP_VERSION = '23';
+    window.APP_VERSION = '27';
     // always run the latest version: the service worker is never taken from the HTTP cache,
     // is checked at every visit, and the page reloads once when a new version takes over
     if ('serviceWorker' in navigator) {

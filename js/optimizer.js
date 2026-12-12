@@ -1,4 +1,4 @@
-// AI lab: evolves AI strategies (GENES in ai.js) by letting them play full games in Web Workers.
+// AI lab: evolves AI strategies (GENES in ai/scripted.js) by letting them play full games in Web Workers.
 // Genetic algorithm: a population of strategies, each one plays a few games per generation against
 // the chosen opponents; the best are kept (elites), the others are replaced by children of the best
 // (uniform crossover + gaussian mutation). Results accumulate: an elite gets more games every
@@ -7,8 +7,9 @@
   'use strict';
   const $ = s => document.querySelector(s);
   const RUN_KEY = 'peons-lab-run', STRAT_KEY = 'peons-strategies';
-  const OPP_NAMES = { easy: 'Easy', medium: 'Medium', hard: 'Hard', hardcore: 'Hardcore', champions: 'Hall of fame' };
-  const OPP_COLORS = { easy: '#8fd16a', medium: '#f2cf4a', hard: '#ff9a3c', hardcore: '#ff5a4d', champions: '#7fb2ff' };
+  const OPP_NAMES = { easy: 'Easy', medium: 'Medium', hard: 'Hard', hardcore: 'Hardcore', commander: 'Commander', champions: 'Hall of fame' };
+  const oppSpec = o => o === 'commander' ? { kind: 'commander', personality: 'random' } : { kind: 'ai', level: o };
+  const OPP_COLORS = { easy: '#8fd16a', medium: '#f2cf4a', hard: '#ff9a3c', hardcore: '#ff5a4d', commander: '#d08aff', champions: '#7fb2ff' };
 
   // ---------- run state ----------
   let run = null;          // everything that is saved
@@ -106,7 +107,7 @@
       const h = pool[Math.floor(rnd() * Math.min(5, pool.length))];
       return { label: h.name, key: 'champions', spec: { kind: 'strategy', strategy: { name: h.name, genes: h.genes } } };
     }
-    return { label: OPP_NAMES[name], key: name, spec: { kind: 'ai', level: name } };
+    return { label: OPP_NAMES[name], key: name, spec: oppSpec(name) };
   }
   function gameFor(spec, k) {
     const c = run.config;
@@ -165,7 +166,7 @@
   let workers = [];
   function ensureWorkers(n) {
     while (workers.length < n) {
-      const w = new Worker('js/sim-worker.js?v=23');
+      const w = new Worker('js/sim-worker.js?v=27');
       const slot = { w, job: null, id: workers.length };
       w.onmessage = e => onResult(slot, e.data);
       w.onerror = e => { console.error(e); onResult(slot, { error: e.message || 'worker error' }); };
@@ -273,7 +274,7 @@
     // validation games first (the evolution waits)
     const strat = { kind: 'strategy', strategy: { name: i.name, genes: i.genes } };
     const vj = [];
-    for (const o of opps) for (let k = 0; k < 20; k++) { const g = gameFor(strat, k); g.b = { kind: 'ai', level: o }; vj.push({ kind: 'val', opp: o, oppLabel: OPP_NAMES[o], game: g }); }
+    for (const o of opps) for (let k = 0; k < 20; k++) { const g = gameFor(strat, k); g.b = oppSpec(o); vj.push({ kind: 'val', opp: o, oppLabel: OPP_NAMES[o], game: g }); }
     if (state === 'running') { const evo = jobs.splice(0); jobs.push(...vj); validation.pending = evo; }
     else jobs.push(...vj);
     ensureWorkers(+$('#cfgWorkers').value);

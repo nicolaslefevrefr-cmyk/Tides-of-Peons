@@ -4,7 +4,7 @@
 
   // ---------- assets ----------
   const IMG = {};
-  for (const k of ['terrain', 'peon', 'footman', 'archer', 'knight', 'missiles', 'mines', 'buildings', 'resources', 'icons']) { IMG[k] = new Image(); IMG[k].src = ASSETS[k]; }
+  for (const k of ['terrain', 'peon', 'footman', 'archer', 'knight', 'ballista', 'missiles', 'mines', 'buildings', 'resources', 'icons']) { IMG[k] = new Image(); IMG[k].src = ASSETS[k]; }
   const loaded = Promise.all(Object.values(IMG).map(i => i.decode ? i.decode() : new Promise(r => (i.onload = r))));
   // team-coloured copies of the sheets, built on first use
   const teamImgs = {};
@@ -72,19 +72,22 @@
     world.onBuildingDestroyed = b => { if (selected === b) select(null); };
     world.onUpgraded = onUpgraded;
     world.onAlert = showAlert;
-    world.onResearched = b => { if (selected && (selected === b || isUnit(selected))) renderCommands(); };
+    world.onResearched = touchUI;
     world.mineKnown = b => !fogOn() || fog.explored[b.ty * world.W + b.tx] === 1;
     world.onBuilt = b => {
       if (b.owner !== world.me) return;
       markers.push({ x: b.cx, y: b.cy, t: 0, ok: true, spawn: true });
       world.alert(world.me, `${b.name} complete`, b.cx, b.cy);
-      if (selected === b) { renderCommands(); drawPortrait(); }
+      if (selected === b) drawPortrait();
+      touchUI(b);
     };
     world.onTrained = p => { if (p.owner === world.me) markers.push({ x: p.x, y: p.y, t: 0, ok: true, spawn: true }); };
+    world.onRallyGroup = (u, b, k) => { if (u.owner === world.me) joinGroup(u, b, k); };
   }
   // the opponent chosen in the main menu
   function aiSpec() {
     if (settings.difficulty === 'custom') return { kind: 'strategy', strategy: currentStrategy() };
+    if (settings.difficulty === 'commander') return { kind: 'commander', personality: settings.personality || 'balanced' };
     return { kind: 'ai', level: settings.difficulty };
   }
   function newWorld() {
@@ -159,6 +162,7 @@
       else revealCircle(u.inside.cx / TILE, u.inside.cy / TILE, u.stats.sight + u.inside.w / 2); // in a mine: still watching around it
     }
     for (const b of world.buildings) if (b.owner === me) revealCircle(b.cx / TILE, b.cy / TILE, (b.built ? b.def.sight || 2 : 2) + b.w / 2);
+    for (const v of world.visions) if (v.owner === me) revealCircle(v.x, v.y, v.r);
     for (let i = 0; i < fog.visible.length; i++) if (fog.visible[i]) fog.explored[i] = 1;
   }
   // every frame: ease the fog layer towards the target (clear at once, darken slowly)
@@ -401,6 +405,10 @@
   function onTap(sx, sy, button) {
     if (!world) return;
     const [wx, wy] = toWorld(sx, sy);
+    if (paused) { // paused: the player can look around and select, but gives no order
+      if (button === 2 || mode) { setMode(null); toast('Game paused'); return; }
+      setSelection([unitAt(wx, wy) || buildingAt(wx, wy)].filter(Boolean)); return;
+    }
     const tx = Math.floor(wx / TILE), ty = Math.floor(wy / TILE);
     if (mode === 'rally' && selected && !isUnit(selected)) { setRally(selected, tx, ty, wx, wy); return; }
     const units = myUnits();
@@ -423,12 +431,13 @@
         } else toast('Choose one of your damaged buildings');
         return done();
       }
+      if (mode === 'vision') { castVision(tx, ty, wx, wy); return done(); }
       if (mode === 'heal') {
         const ks = units.filter(x => x.canHeal && x.canHeal());
         if (!u || u.owner !== world.me) toast('Choose one of your wounded units');
         else if (u.hp >= u.maxHp) toast('Not wounded');
-        else if (!ks.some(k => k.mana >= RULES.research.healing.manaPerHp)) toast('Not enough mana');
-        else { let ok = false; for (const k of ks) if (k !== u && k.mana >= RULES.research.healing.manaPerHp) { ok = k.orderHeal(u) || ok; if (ok) break; } markers.push({ x: u.x, y: u.y, t: 0, ok }); }
+        else if (!ks.some(k => k.mana >= RULES.research.healing.minMana)) toast(`Not enough mana (${RULES.research.healing.minMana} needed)`);
+        else { let ok = false; for (const k of ks) if (k !== u && k.mana >= RULES.research.healing.minMana) { ok = k.orderHeal(u) || ok; if (ok) break; } markers.push({ x: u.x, y: u.y, t: 0, ok }); }
         return done();
       }
       if (mode === 'patrol') {
@@ -470,6 +479,17 @@
     setSelection([unitAt(wx, wy) || buildingAt(wx, wy)].filter(Boolean));
   }
 
+  // Holy Vision: the selected knight with the most mana casts it
+  function castVision(tx, ty, wx, wy) {
+    const R = RULES.research.holyvision;
+    const ks = myUnits().filter(u => u.canVision && u.canVision()).sort((a, b) => b.mana - a.mana);
+    if (!ks.length) { toast('Research Holy Vision at the barracks first'); return; }
+    if (ks[0].mana < R.mana) { toast(`Not enough mana (${R.mana} needed)`); return; }
+    tx = Math.max(0, Math.min(world.W - 1, tx)); ty = Math.max(0, Math.min(world.H - 1, ty));
+    ks[0].castVision(tx, ty);
+    markers.push({ x: wx, y: wy, t: 0, ok: true });
+    fog.t = 1; updateFog(0);
+  }
   // rally point of a production building: a tile, a gold mine or a patch of forest
   function setRally(b, tx, ty, wx, wy) {
     const m = buildingAt(wx, wy), W = world.W;
@@ -605,6 +625,13 @@
       { id: 'attack', label: 'Attack', ph: 'ATK' },
       { id: 'guard', label: 'Guard', ph: 'GRD', hold: true },
       { id: 'heal', label: 'Healing', ph: 'HEA', hold: true, spell: 'healing' },
+      { id: 'vision', label: 'Holy Vision (70 mana): tap any spot of the map or minimap', ph: 'VIS', spell: 'holyvision' },
+    ],
+    ballista: [
+      { id: 'move', label: 'Move', ph: 'MOV' },
+      { id: 'stop', label: 'Stop', ph: 'STP' },
+      { id: 'attack', label: 'Attack', ph: 'ATK' },
+      { id: 'guard', label: 'Guard', ph: 'GRD', hold: true },
     ],
     researching: [{ id: 'cancelRes', label: 'Cancel research', ph: '✕' }],
     stables: [
@@ -649,7 +676,9 @@
     barracks: [
       { id: 'train:footman', label: 'Footman', ph: 'FTM', unit: 'footman' },
       { id: 'train:archer', label: 'Archer', ph: 'ARC', unit: 'archer' },
+      { id: 'train:ballista', label: 'Ballista', ph: 'BAL', unit: 'ballista' },
       { id: 'res:healing', label: 'Research Healing', ph: 'HEA', research: 'healing' },
+      { id: 'res:holyvision', label: 'Research Holy Vision', ph: 'VIS', research: 'holyvision' },
       { id: 'rally', label: 'Rally', ph: 'RLY' },
     ],
     scouttower: [
@@ -693,7 +722,7 @@
       const st = iconStyle(c.id === 'attack' ? attackIcon() : CMD_ICON[c.id], world.me);
       const done = c.research && world.hasResearched(world.me, c.research);
       const noSpell = c.spell && !world.hasResearched(world.me, c.spell);
-      const tip = `${c.label}${cost && !done ? ' — ' + costTxt(cost) : ''}${locked ? ` (requires a ${BUILDING_TYPES[req].name})` : ''}${done ? ' (done)' : ''}${noSpell ? ` (research ${RULES.research[c.spell].name} first)` : ''}${c.off ? ' (soon)' : ''}`;
+      const tip = `${c.label}${cost && !done ? ' — ' + costTxt(cost) : ''}${locked ? ` (requires ${world.reqText(req)})` : ''}${done ? ' (done)' : ''}${noSpell ? ` (research ${RULES.research[c.spell].name} first)` : ''}${c.off ? ' (soon)' : ''}`;
       if (done) return '';
       if (c.research && RULES.research[c.research].after && !world.hasResearched(world.me, RULES.research[c.research].after)) return ''; // next level later
       if (c.research && world.buildings.some(x => x !== selected && x.owner === world.me && x.researching && x.researching.key === c.research)) return '';
@@ -744,7 +773,7 @@
   }
   cmdGrid.addEventListener('pointerdown', e => {
     const b = e.target.closest('.cmd'); holdDone = false; clearTimeout(holdTimer);
-    if (!b || b.disabled || b.dataset.hold !== '1') return;
+    if (!b || b.disabled || b.dataset.hold !== '1' || paused) return;
     holdTimer = setTimeout(() => { holdDone = true; b.classList.add('pressed'); holdAction(b.dataset.cmd); setTimeout(() => b.classList.remove('pressed'), 200); }, CMD_HOLD_MS);
   });
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) cmdGrid.addEventListener(ev, () => clearTimeout(holdTimer));
@@ -752,6 +781,7 @@
   cmdGrid.addEventListener('click', e => {
     if (holdDone) { holdDone = false; return; } // the long press already acted
     const b = e.target.closest('.cmd'); if (!b || b.disabled || !selection.length) return;
+    if (paused) { toast('Game paused'); return; }
     const id = b.dataset.cmd;
     if (id === 'move') setMode(mode === 'move' ? null : 'move');
     if (id === 'harvest') setMode(mode === 'harvest' ? null : 'harvest');
@@ -761,6 +791,10 @@
     if (id === 'heal') {
       if (!world.hasResearched(world.me, 'healing')) toast('Research Healing at the barracks first');
       else setMode(mode === 'heal' ? null : 'heal');
+    }
+    if (id === 'vision') {
+      if (!world.hasResearched(world.me, 'holyvision')) toast('Research Holy Vision at the barracks first');
+      else setMode(mode === 'vision' ? null : 'vision');
     }
     if (id.startsWith('res:') && selected) { const r = world.research(selected, world.me, id.slice(4)); if (r !== true) toast(r); else { renderCommands(); updateHud(); panelKey = ''; } }
     if (id === 'cancelRes' && selected && world.cancelResearch(selected, world.me)) { renderCommands(); updateHud(); panelKey = ''; }
@@ -795,9 +829,10 @@
     let txt = 'Choose a destination', canConfirm = null;
     if (mode === 'harvest') txt = 'Choose a gold mine or a forest';
     if (mode === 'attack') txt = 'Choose a unit or a building';
-    if (mode === 'rally') txt = 'Rally point: ground, gold mine or forest';
     if (mode === 'repair') txt = 'Choose a damaged building';
     if (mode === 'heal') txt = 'Choose a wounded unit to heal';
+    if (mode === 'vision') txt = 'Holy Vision: tap any spot (map or minimap)';
+    if (mode === 'rally') txt = 'Rally: ground, mine, forest — or a group slot';
     if (mode === 'patrol') txt = 'Patrol to… (hold Guard to stay here)';
     if (mode === 'place') {
       const def = BUILDING_TYPES[placing.type];
@@ -858,7 +893,7 @@
   // ---------- icons (icons.png: 10 x 18 grid of 46x38 icons, 49 / 41 px apart) ----------
   const ICON_SHEET = { x0: 6, y0: 5, dx: 49, dy: 41, w: 46, h: 38, W: 500, H: 745 };
   const ICONS = { // [row, column] in the sheet
-    peon: [0, 0], footman: [0, 2], archer: [0, 4], knight: [1, 0], heal: [10, 7],
+    peon: [0, 0], footman: [0, 2], archer: [0, 4], knight: [1, 0], ballista: [1, 6], heal: [10, 7], vision: [10, 6],
     farm: [3, 8], blacksmith: [4, 5], stables: [5, 6], keep: [6, 6], swords1: [11, 6], swords2: [11, 7], shields1: [16, 4], shields2: [16, 5], arrows1: [12, 4], arrows2: [12, 5], scouttower: [6, 0], guardtower: [7, 5], cannontower: [7, 6], townhall: [4, 0], barracks: [4, 2], lumbermill: [4, 4], mine: [7, 4], keep: [6, 6],
     move: [8, 3], repair: [8, 5], harvest: [8, 6], build: [8, 7], buildAdv: [8, 8], returnGoods: [8, 9],
     cancel: [9, 1], attackSword: [11, 6], attackArrow: [12, 4], stop: [16, 4], patrol: [17, 0], stand: [17, 2], guard: [17, 7],
@@ -888,7 +923,7 @@
   const entityIcon = e => isUnit(e) ? e.type : e.type;
   const CMD_ICON = { move: 'move', stop: 'stop', harvest: 'harvest', build: 'build', repair: 'repair', patrol: 'patrol', stand: 'stand',
     back: 'cancel', rally: 'move', upgrade: 'keep', knight: 'knight', 'b:farm': 'farm', 'b:barracks': 'barracks', 'b:townhall': 'townhall',
-    'b:lumbermill': 'lumbermill', 'b:scouttower': 'scouttower', 'up:guardtower': 'guardtower', 'up:cannontower': 'cannontower', cancelUp: 'cancel', cancelBuild: 'cancel', 'train:peon': 'peon', 'train:footman': 'footman', 'train:archer': 'archer', 'train:knight': 'knight', heal: 'heal', 'res:healing': 'heal', 'res:swords1': 'swords1', 'res:swords2': 'swords2', 'res:shields1': 'shields1', 'res:shields2': 'shields2', 'res:arrows1': 'arrows1', 'res:arrows2': 'arrows2', 'b:blacksmith': 'blacksmith', 'b:stables': 'stables', 'up:keep': 'keep', cancelRes: 'cancel', guard: 'guard' };
+    'b:lumbermill': 'lumbermill', 'b:scouttower': 'scouttower', 'up:guardtower': 'guardtower', 'up:cannontower': 'cannontower', cancelUp: 'cancel', cancelBuild: 'cancel', 'train:peon': 'peon', 'train:footman': 'footman', 'train:archer': 'archer', 'train:knight': 'knight', 'train:ballista': 'ballista', heal: 'heal', vision: 'vision', 'res:holyvision': 'vision', 'res:healing': 'heal', 'res:swords1': 'swords1', 'res:swords2': 'swords2', 'res:shields1': 'shields1', 'res:shields2': 'shields2', 'res:arrows1': 'arrows1', 'res:arrows2': 'arrows2', 'b:blacksmith': 'blacksmith', 'b:stables': 'stables', 'up:keep': 'keep', cancelRes: 'cancel', guard: 'guard' };
   const attackIcon = () => { const u = selected && isUnit(selected) ? selected : myUnits()[0]; return u && u.def.missile ? 'attackArrow' : 'attackSword'; };
 
   // icon placeholders (real 32x32 icons will replace the codes later)
@@ -899,10 +934,12 @@
 
   // several entities: a list of small cards (tap = select it alone, ✕ = remove from the group)
   const selList = $('#selList');
+  const MAX_CARDS = 9;
   function renderList() {
     if (selection.length < 2) { selList.innerHTML = ''; return; }
     const head = activeGroup >= 0 ? `Group ${activeGroup + 1} · ${selection.length}` : `${selection.length} selected`;
-    selList.innerHTML = `<div class="list-head">${head}</div><div class="cards">` + selection.map((e, i) => `
+    const extra = selection.length > MAX_CARDS ? ` (${MAX_CARDS} shown)` : '';
+    selList.innerHTML = `<div class="list-head">${head}${extra}</div><div class="cards">` + selection.slice(0, MAX_CARDS).map((e, i) => `
       <div class="card" data-i="${i}" title="${e.name}">
         <div class="icon-ph${ICONS[entityIcon(e)] ? ' has-icon' : ''}" style="${iconStyle(entityIcon(e), e.owner)}">${iconCode(e)}</div>
         <div class="mini-hp"><i></i></div>
@@ -911,7 +948,7 @@
     updateListHp();
   }
   function updateListHp() {
-    selList.querySelectorAll('.card').forEach((card, i) => {
+    selList.querySelectorAll('.card[data-i]').forEach((card, i) => {
       const e = selection[i]; if (!e) return;
       const r = e.maxHp ? e.hp / e.maxHp : 1;
       const bar = card.querySelector('.mini-hp i');
@@ -952,12 +989,16 @@
   }
   queueBox.addEventListener('click', ev => {
     const q = ev.target.closest('[data-q]'); if (!q || !selected) return;
+    if (paused) { toast('Game paused'); return; }
     if (world.cancelTrain(selected, +q.dataset.q, world.me)) { queueKey = ''; panelKey = ''; refreshPanel(); updateHud(); }
   });
   function onUpgraded(b) {
     if (b.owner === world.me) { world.alert(world.me, `${b.name} ready`, b.cx, b.cy); markers.push({ x: b.cx, y: b.cy, t: 0, ok: true, spawn: true }); }
-    if (selected === b) { renderCommands(); drawPortrait(); panelKey = ''; }
+    if (selected === b) drawPortrait();
+    touchUI(b);
   }
+  // something of mine changed what the selection can do (research, upgrade, new building): redraw its commands and stats
+  function touchUI(b) { if (world && b.owner === world.me && selection.length) { renderCommands(); panelKey = ''; refreshPanel(); } }
 
   let panelKey = '';
   function refreshPanel() {
@@ -969,7 +1010,10 @@
     if (isUnit(e)) {
       const [a, b] = e.damageRange(), st = e.stats;
       bar = e.hp / e.maxHp; barTxt = `${e.hp}/${e.maxHp}`;
-      stats.push(`Armor: ${st.armor}`, `Damage: ${a}-${b}`, `Range: ${st.range}`, `Sight: ${st.sight}`, `Speed: ${Math.round(e.speed / SPEED_TO_PX)}`);
+      const bs = e.def.stats, b0 = Math.max(1, Math.ceil((bs.damage + bs.piercing) / 2)), b1 = bs.damage + bs.piercing;
+      const plus = (base, now) => now > base ? `${base} <b class="bonus">+${now - base}</b>` : `${now}`;
+      const dmg = a > b0 || b > b1 ? `${b0}-${b1} <b class="bonus">+${a - b0}-${b - b1}</b>` : `${a}-${b}`;
+      stats.push(`Armor: ${plus(bs.armor, st.armor)}`, `Damage: ${dmg}`, `Range: ${plus(bs.range, st.range)}`, `Sight: ${plus(bs.sight, st.sight)}`, `Speed: ${Math.round(e.speed / SPEED_TO_PX)}`);
       if (e.carry) stats.push(`Carrying: ${e.carry.amount} ${e.carry.kind === 'gold' ? 'gold' : 'lumber'}`);
       if (e.maxMana) stats.push(`Mana: ${Math.floor(e.mana)}/${e.maxMana}`);
     } else {
@@ -1026,8 +1070,44 @@
     groupBar.innerHTML = groups.map((g, k) => {
       const n = g.length;
       return `<button class="gslot${n ? ' filled' : ''}${k === activeGroup ? ' active' : ''}${!n && canSave ? ' can-save' : ''}" data-g="${k}"
-        aria-label="Group ${k + 1}">${n ? `<b>${k + 1}</b><small>${n}</small>` : (canSave ? '+' : `<span>${k + 1}</span>`)}</button>`;
+        aria-label="Group ${k + 1}">${n ? `<b>${k + 1}</b><small>${n}</small>` : (canSave ? '+' : `<span>${k + 1}</span>`)}${n && tacticOf(k) ? `<i class="gtac" title="${TACTIC_TEXT[tacticOf(k).rule]}">${TACTIC_BADGE[tacticOf(k).rule]}${tacticOf(k).focus ? '!' : ''}</i>` : ''}</button>`;
     }).join('');
+  }
+  // a unit trained with a group as rally point joins the group and copies what the group is doing
+  function joinGroup(u, b, k) {
+    const W = world.W, members = groups[k].filter(e => isUnit(e) && e.alive && e !== u);
+    groups[k] = [...groups[k].filter(aliveMember), u];
+    syncSquads(); renderGroups();
+    if (!members.length) return; // first of the group: it stays at the door
+    const cx = members.reduce((a, m) => a + m.tx, 0) / members.length, cy = members.reduce((a, m) => a + m.ty, 0) / members.length;
+    const ref = members.reduce((a, m) => (m.tx - cx) ** 2 + (m.ty - cy) ** 2 < (a.tx - cx) ** 2 + (a.ty - cy) ** 2 ? m : a);
+    const tx = Math.round(cx), ty = Math.round(cy);
+    const sim = world.simulating; world.simulating = true; // the game gives this order: no player target
+    if (ref.guard && ref.guard.kind === 'patrol') { u.stop(); u.guard = { kind: 'patrol', pts: [...ref.guard.pts], i: ref.guard.i }; }
+    else if (ref.guard && ref.guard.kind === 'hold') {
+      const post = world.nearestFreeTile(tx, ty, u); u.stop(); if (post >= 0) u.guard = { kind: 'hold', post };
+    }
+    else if (ref.attackTarget && ref.attackTarget.targetable && !u.def.worker) u.orderAttack(ref.attackTarget);
+    else if (ref.attackMove >= 0 && !u.def.worker) u.orderAttackMove(ref.attackMove % W, (ref.attackMove / W) | 0);
+    else if (ref.def.worker && u.def.worker && ref.job && u.resumeWork) { u.orderMove(tx, ty); }
+    else u.orderMove(tx, ty);
+    world.simulating = sim;
+  }
+  // group tactics: a rule for choosing enemies, kept by the engine in world.squads[k]
+  const TACTIC_TEXT = { none: 'Off', nearest: 'Nearest', weakest: 'Weakest', strongest: 'Strongest', ranged: 'Ranged first' };
+  const TACTIC_BADGE = { nearest: 'N', weakest: 'W', strongest: 'S', ranged: 'R' };
+  const tacticOf = k => { const q = world && world.squads[k]; return q && q.rule && q.rule !== 'none' ? q : null; };
+  const unitsOnly = k => groups[k].length > 0 && groups[k].every(isUnit);
+  // every unit of a group with a tactic follows it (the group with the highest number wins if a unit is in several)
+  function syncSquads() {
+    if (!world) return;
+    for (const u of world.units) if (u.owner === world.me) u.squad = null;
+    groups.forEach((g, k) => { if (tacticOf(k) && unitsOnly(k)) for (const u of g) if (isUnit(u)) u.squad = k; });
+  }
+  function setTactic(k, patch) {
+    const q = world.squads[k] || (world.squads[k] = { rule: 'none', focus: false, target: null, since: 0 });
+    Object.assign(q, patch); q.target = null; q.since = 0;
+    syncSquads(); renderGroups();
   }
   function selectGroup(k) {
     groups[k] = groups[k].filter(aliveMember);
@@ -1041,7 +1121,7 @@
     const mine = selection.filter(isMine);
     if (!mine.length) { toast('Select units, then tap an empty slot'); return; }
     groups[k] = add ? [...new Set([...groups[k], ...mine])] : mine;
-    activeGroup = k;
+    activeGroup = k; syncSquads();
     toast(`Group ${k + 1}: ${groups[k].length} item${groups[k].length > 1 ? 's' : ''}`);
     setSelection(groups[k].filter(e => isUnit(e) ? e.targetable : true), k);
   }
@@ -1055,26 +1135,37 @@
   groupBar.addEventListener('click', e => {
     const b = e.target.closest('.gslot'); if (!b || slotHeld) return;
     const k = +b.dataset.g;
+    if (mode === 'rally' && selected && !isUnit(selected)) { // new units of this building join group k
+      selected.rally = { kind: 'group', g: k }; toast(`New units join group ${k + 1}`);
+      setMode(null); refreshPanel(); return;
+    }
     groups[k] = groups[k].filter(aliveMember);
     if (groups[k].length) selectGroup(k); else saveGroup(k);
   });
   groupBar.addEventListener('contextmenu', e => e.preventDefault());
   function openGroupMenu(k, btn) {
     const canSave = selection.some(isMine), n = groups[k].length;
+    const q = world.squads[k] || { rule: 'none', focus: false }, tac = unitsOnly(k);
     groupMenu.innerHTML = `<div class="gm-title">Group ${k + 1}</div>
       <button data-a="replace" ${canSave ? '' : 'disabled'}>${n ? 'Replace with selection' : 'Save selection'}</button>
       <button data-a="add" ${canSave && n ? '' : 'disabled'}>Add selection</button>
-      <button data-a="clear" ${n ? '' : 'disabled'}>Clear group</button>`;
+      <button data-a="clear" ${n ? '' : 'disabled'}>Clear group</button>
+      <div class="gm-title gm-sep">Tactic${tac ? '' : n ? ' (units only)' : ''}</div>
+      <div class="gm-tactics">${Object.keys(TACTIC_TEXT).map(r => `<button data-rule="${r}" class="${q.rule === r ? 'on' : ''}" ${tac ? '' : 'disabled'}>${TACTIC_TEXT[r]}</button>`).join('')}</div>
+      <button data-a="focus" class="gm-focus${q.focus ? ' on' : ''}" ${tac ? '' : 'disabled'}>${q.focus ? '☑' : '☐'} Focus fire: whole group on one target</button>`;
     const r = btn.getBoundingClientRect(), sr = stage.getBoundingClientRect();
     groupMenu.style.left = (r.right - sr.left + 8) + 'px'; groupMenu.style.top = (r.top - sr.top) + 'px';
     groupMenu.dataset.g = k; groupMenu.classList.add('show');
+    const top = Math.max(4, Math.min(r.top - sr.top, sr.height - groupMenu.offsetHeight - 4)); groupMenu.style.top = top + 'px'; // stay on screen
   }
   groupMenu.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
     const k = +groupMenu.dataset.g;
+    if (b.dataset.rule) { setTactic(k, { rule: b.dataset.rule }); toast(`Group ${k + 1}: ${TACTIC_TEXT[b.dataset.rule]}`); openGroupMenu(k, groupBar.querySelector(`[data-g="${k}"]`)); return; }
+    if (b.dataset.a === 'focus') { const f = !(world.squads[k] && world.squads[k].focus); setTactic(k, { focus: f }); openGroupMenu(k, groupBar.querySelector(`[data-g="${k}"]`)); return; }
     if (b.dataset.a === 'replace') saveGroup(k);
     if (b.dataset.a === 'add') saveGroup(k, true);
-    if (b.dataset.a === 'clear') { groups[k] = []; if (activeGroup === k) activeGroup = -1; renderGroups(); renderList(); }
+    if (b.dataset.a === 'clear') { groups[k] = []; world.squads[k] = null; if (activeGroup === k) activeGroup = -1; syncSquads(); renderGroups(); renderList(); }
     groupMenu.classList.remove('show');
   });
   document.addEventListener('pointerdown', e => { if (!e.target.closest('#groupMenu') && !e.target.closest('.gslot')) groupMenu.classList.remove('show'); });
@@ -1303,15 +1394,19 @@
     const r = b.rally; if (!r) return;
     const W = world.W;
     let x, y;
-    if (r.kind === 'mine') { x = r.mine.cx; y = r.mine.cy; } else { x = (r.tile % W + .5) * TILE; y = (((r.tile / W) | 0) + .5) * TILE; }
+    if (r.kind === 'group') {
+      const m = (groups[r.g] || []).filter(e => isUnit(e) && e.alive);
+      if (!m.length) { x = b.cx; y = b.cy + b.h * TILE / 2 + 8; } else { x = m.reduce((a, e) => a + e.x, 0) / m.length; y = m.reduce((a, e) => a + e.y, 0) / m.length; }
+    } else if (r.kind === 'mine') { x = r.mine.cx; y = r.mine.cy; } else { x = (r.tile % W + .5) * TILE; y = (((r.tile / W) | 0) + .5) * TILE; }
     const px = 1 / cam.z;
     ctx.strokeStyle = 'rgba(255,230,120,.8)'; ctx.lineWidth = 1.5 * px; ctx.setLineDash([6 * px, 5 * px]);
     ctx.beginPath(); ctx.moveTo(b.cx, b.cy); ctx.lineTo(x, y); ctx.stroke(); ctx.setLineDash([]);
     // small flag
     ctx.strokeStyle = '#2a1606'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, y + 6); ctx.lineTo(x, y - 16); ctx.stroke();
-    ctx.fillStyle = r.kind === 'mine' ? '#ffd23c' : r.kind === 'wood' ? '#e0a050' : '#3cff3c';
+    ctx.fillStyle = r.kind === 'mine' ? '#ffd23c' : r.kind === 'wood' ? '#e0a050' : r.kind === 'group' ? '#7fb6ff' : '#3cff3c';
     ctx.beginPath(); ctx.moveTo(x + 1, y - 16); ctx.lineTo(x + 13, y - 12); ctx.lineTo(x + 1, y - 8); ctx.closePath(); ctx.fill();
     ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
+    if (r.kind === 'group') { ctx.fillStyle = '#fff'; ctx.font = `bold ${Math.round(10 / Math.min(1, cam.z))}px sans-serif`; ctx.fillText(String(r.g + 1), x + 3, y - 18); }
   }
 
   function drawDebris(d, top) {
@@ -1384,7 +1479,13 @@
     const r = mini.getBoundingClientRect(), k = (world.W * TILE) / r.width;
     centerOn((e.clientX - r.left) * k, (e.clientY - r.top) * k);
   };
-  mini.addEventListener('pointerdown', e => { mini.setPointerCapture(e.pointerId); miniMove(e); });
+  mini.addEventListener('pointerdown', e => {
+    if (mode === 'vision' && world && !paused) { // Holy Vision anywhere on the map
+      const r = mini.getBoundingClientRect(), k = (world.W * TILE) / r.width, wx = (e.clientX - r.left) * k, wy = (e.clientY - r.top) * k;
+      castVision(Math.floor(wx / TILE), Math.floor(wy / TILE), wx, wy); setMode(null); refreshPanel(); return;
+    }
+    mini.setPointerCapture(e.pointerId); miniMove(e);
+  });
   mini.addEventListener('pointermove', e => { if (mini.hasPointerCapture(e.pointerId)) miniMove(e); });
 
   // ---------- victory / defeat ----------
@@ -1448,10 +1549,10 @@
       settings: { ...settings }, W: w.W, H: w.H, seed: w.seed, time: w.time, counts: w.counts,
       map: Array.from(w.map).join(','),
       players: w.players.map(p => ({ name: p.name, team: p.team, human: p.human, gold: p.gold, wood: p.wood, defeated: p.defeated, stats: p.stats, researched: p.researched || {},
-        ai: p.ai ? { type: p.ai instanceof StrategyAI ? 'strategy' : p.ai instanceof HardcoreAI ? 'hardcore' : p.ai instanceof StrategicAI ? 'ai' : 'passive', state: p.ai.save ? p.ai.save() : null } : null })),
+        ai: p.ai ? { type: aiTypeOf(p.ai), state: p.ai.save ? p.ai.save() : null } : null })),
       buildings: w.buildings.filter(b => !b.removed).map(b => ({ id: b.id, type: b.type, tx: b.tx, ty: b.ty, owner: b.owner ? b.owner.id : null,
         hp: b.hp, built: b.built, progress: b.progress, queue: b.queue, trainT: b.trainT, upgrading: b.upgrading, researching: b.researching, gold: b.gold, maxGold: b.maxGold, inForest: !!b.inForest,
-        rally: !b.rally ? null : b.rally.kind === 'mine' ? { kind: 'mine', mine: b.rally.mine.id } : { kind: b.rally.kind, tile: b.rally.tile } })),
+        rally: !b.rally ? null : b.rally.kind === 'mine' ? { kind: 'mine', mine: b.rally.mine.id } : b.rally.kind === 'group' ? { kind: 'group', g: b.rally.g } : { kind: b.rally.kind, tile: b.rally.tile } })),
       units: w.units.filter(u => u.alive).map(u => ({ id: u.id, type: u.type, owner: u.owner.id, name: u.name, tx: u.tx, ty: u.ty, dir: u.dir, hp: u.hp,
         carry: u.carry || null, job: job(u.job), inside: u.inside ? u.inside.id : null, insideT: u.inside ? (isFinite(u.insideT) ? u.insideT : 0) : 0,
         chop: u.chop || null, attack: refOf(u.attackTarget), resume: refOf(u.resumeTarget), attackMove: u.attackMove,
@@ -1461,6 +1562,7 @@
       decals: w.decals,
       fog: fog.explored ? Array.from(fog.explored).join('') : null,
       groups: groups.map(g => g.map(refOf)),
+      squads: w.squads.map(q => q ? { rule: q.rule, focus: !!q.focus } : null),
       cam: { x: cam.x, y: cam.y, z: cam.z },
     };
   }
@@ -1494,7 +1596,7 @@
     const deref = r => !r ? null : r.u !== undefined ? U.get(r.u) : B.get(r.b);
     for (const s of d.buildings) {
       const b = B.get(s.id);
-      if (s.rally) b.rally = s.rally.kind === 'mine' ? (B.get(s.rally.mine) ? { kind: 'mine', mine: B.get(s.rally.mine) } : null) : { kind: s.rally.kind, tile: s.rally.tile };
+      if (s.rally) b.rally = s.rally.kind === 'mine' ? (B.get(s.rally.mine) ? { kind: 'mine', mine: B.get(s.rally.mine) } : null) : s.rally.kind === 'group' ? { kind: 'group', g: s.rally.g } : { kind: s.rally.kind, tile: s.rally.tile };
     }
     // give every unit its orders back
     for (const s of d.units) {
@@ -1519,9 +1621,7 @@
     }
     d.players.forEach((p, i) => {
       if (!p.ai || !AI_TYPES[p.ai.type]) return;
-      const P = w.players[i];
-      P.ai = p.ai.type === 'strategy' ? makeAI(w, P, { kind: 'strategy', strategy: p.ai.state.strategy }) : new AI_TYPES[p.ai.type](w, P, { level: p.ai.state && p.ai.state.level });
-      if (p.ai.state && P.ai.load) P.ai.load(p.ai.state, id => U.get(id), id => B.get(id));
+      w.players[i].ai = loadAI(w, w.players[i], p.ai, id => U.get(id), id => B.get(id));
     });
     w.decals = d.decals || [];
     // install
@@ -1533,6 +1633,8 @@
     fog.t = 1; updateFog(1); fadeFog(99);
     groups = (d.groups || []).map(g => g.map(deref).filter(Boolean));
     while (groups.length < NGROUPS) groups.push([]);
+    world.squads = (d.squads || []).map(q => q ? { rule: q.rule, focus: !!q.focus, target: null, since: 0 } : null);
+    syncSquads();
     activeGroup = -1;
     markers.length = 0;
     setSelection([]);
@@ -1640,6 +1742,14 @@
     hard: 'Fast economy, expands, larger waves with knights, healing and cannon towers.',
     custom: 'A strategy found in the AI lab (optimizer page) or imported from a JSON file.',
     hardcore: 'Plays like a human: reads the map, holds a choke point, expands early, adapts its army, raids your peasants and attacks by side roads.',
+    commander: 'New decision-making AI: chooses its goals (utility scores), plans how to reach them (GOAP), executes with behaviour trees, reads the map with influence maps and guesses your strategy. Open the AI monitor (AI button) during the game to watch it think.',
+  };
+  const PERS_TEXT = {
+    aggressive: 'Early attacks, constant pressure, takes risks — but still retreats when clearly beaten.',
+    defensive: 'Strong economy and towers, waits for a clear advantage, likes counter-attacks.',
+    opportunist: 'Scouts a lot, watches your moves and strikes where you are weak.',
+    balanced: 'A bit of everything.',
+    random: 'One of the profiles, chosen at the start of the game.',
   };
   function showView(v) { for (const el of startScreen.querySelectorAll('.start-view')) el.hidden = el.dataset.view !== v; if (v === 'load') renderSlots(); }
   function setDiff(d) {
@@ -1647,6 +1757,7 @@
     for (const b of startScreen.querySelectorAll('[data-diff]')) b.classList.toggle('on', b.dataset.diff === d);
     $('#diffText').textContent = DIFF_TEXT[d];
     $('#customBox').hidden = d !== 'custom';
+    $('#commanderBox').hidden = d !== 'commander';
     if (d === 'custom') renderStrategies();
   }
   // ---------- strategies (shared with the AI lab through the browser storage, or JSON files) ----------
@@ -1683,6 +1794,9 @@
     if (d) setDiff(d.dataset.diff);
   });
   $('#startBtn').addEventListener('click', () => { hideStart(); pausedByMenu = false; newWorld(); });
+  $('#persSel').value = settings.personality || 'balanced';
+  $('#persText').textContent = PERS_TEXT[$('#persSel').value];
+  $('#persSel').addEventListener('change', e => { settings.personality = e.target.value; $('#persText').textContent = PERS_TEXT[e.target.value]; });
   setDiff(settings.difficulty);
 
   const bind = (id, key, fmt, parse) => {

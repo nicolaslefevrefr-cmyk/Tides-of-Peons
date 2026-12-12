@@ -17,6 +17,8 @@ const RULES = {
     knight:  { hp: 90, armor: 4, sight: 4, speed: 13, range: 1, damage: 8, piercing: 4, gold: 800, wood: 100, food: 1, time: 90, from: 'stables', requires: 'blacksmith',
                mana: { max: 255, start: 85, regen: 1 } },
     archer:  { hp: 40, armor: 0, sight: 5, speed: 10, range: 4, damage: 3, piercing: 6, gold: 500, wood: 50, food: 1, time: 70, from: 'barracks', requires: 'lumbermill' },
+    // ballista (Warcraft II values): slow siege engine, long range bolts that also hit the tiles next to the target (1/4 damage)
+    ballista: { hp: 110, armor: 0, sight: 9, speed: 5, range: 8, damage: 80, piercing: 0, gold: 900, wood: 300, food: 1, time: 250, from: 'barracks', requires: ['blacksmith', 'lumbermill'] },
   },
   buildings: {
     townhall:   { hp: 1200, armor: 20, sight: 4, gold: 1200, wood: 800, oil: 0, time: 255, food: 1 },
@@ -53,7 +55,9 @@ const RULES = {
   mineReserve: { min: 2500, max: 637500, step: 2500 },
   // research (cost, time in original seconds, where). Healing: 6 mana per hit point, range 6
   research: {
-    healing: { name: 'Healing', gold: 1000, wood: 0, time: 200, at: 'barracks', manaPerHp: 6, range: 6, healTime: 0.25 },
+    healing: { name: 'Healing', gold: 1000, wood: 0, time: 200, at: 'barracks', manaPerHp: 6, minMana: 100, range: 6, healTime: 0.25 },
+    // Holy Vision (knights): 70 mana, reveals any spot of the map for a few seconds
+    holyvision: { name: 'Holy Vision', gold: 750, wood: 0, time: 150, at: 'barracks', mana: 70, radius: 6, duration: 10 },
     // blacksmith (human prices: more gold, no lumber for the swords)
     swords1:  { name: 'Upgrade Swords', gold: 800, wood: 0, time: 200, at: 'blacksmith', units: ['footman', 'knight'], damage: 2 },
     swords2:  { name: 'Upgrade Swords 2', gold: 2400, wood: 0, time: 250, at: 'blacksmith', after: 'swords1', units: ['footman', 'knight'], damage: 2 },

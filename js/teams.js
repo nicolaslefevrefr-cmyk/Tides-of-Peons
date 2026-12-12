@@ -15,7 +15,7 @@ const TEAM_COLORS = {
   yellow: [[252, 252, 72], [228, 204, 40], [204, 160, 16], [180, 116, 0]],
 };
 const SHEET_TEAM = 'blue';                            // colour the sheets are painted in
-const TEAM_SHEETS = ['peon', 'footman', 'archer', 'knight', 'buildings']; // sheets that contain team colour
+const TEAM_SHEETS = ['peon', 'footman', 'archer', 'knight', 'ballista', 'buildings']; // sheets that contain team colour
 
 function recolorSheet(img, team) {
   if (team === SHEET_TEAM) return img;

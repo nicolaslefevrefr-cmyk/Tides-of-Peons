@@ -1,7 +1,7 @@
 // AI lab: plays whole games without a screen, as fast as possible (one game at a time per worker).
 // Message in : { id, game: { seed, size, forest, dirt, mines, maxTime, dt, a: aiSpec, b: aiSpec, swap } }
 // Message out: { id, result: { winner: 'a' | 'b' | null, time, a: sideReport, b: sideReport } } or { id, error }
-importScripts('rules.js', 'teams.js', 'tiledata.js', 'worldgen.js', 'unitframes.js', 'units.js', 'buildings.js', 'ai.js', 'world.js');
+importScripts('rules.js', 'teams.js', 'tiledata.js', 'worldgen.js', 'unitframes.js', 'units.js', 'buildings.js', 'ai/base.js', 'ai/scripted.js', 'ai/commander.js', 'ai/registry.js', 'world.js');
 
 // material value of a side: units and buildings still standing (gold + lumber cost)
 function material(world, pl) {

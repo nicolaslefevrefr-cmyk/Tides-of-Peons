@@ -11,7 +11,7 @@ class World {
     this.units = [];
     this.buildings = [];
     this.players = []; this.me = null;
-    this.time = 0; this.fx = []; this.decals = []; this.counts = {}; this.missiles = []; this.impacts = []; this.heals = [];
+    this.time = 0; this.squads = []; this.visions = []; this.fx = []; this.decals = []; this.counts = {}; this.missiles = []; this.impacts = []; this.heals = [];
     this.rnd = mulberry32(gen.seed ^ 0xc0ffee);
     this.computeComponents();
   }
@@ -156,21 +156,40 @@ class World {
       if (d <= mv) {
         this.missiles.splice(k, 1);
         if (m.target.targetable) m.target.takeDamage(rollDamage(m.stats, m.target), m.shooter.alive ? m.shooter : null);
+        if (m.def.splash) this.splashBolt(m);
       } else { m.x += dx / d * mv; m.y += dy / d * mv; }
     }
     for (let k = this.impacts.length - 1; k >= 0; k--) if ((this.impacts[k].t += dt) > 0.48) this.impacts.splice(k, 1);
     for (let k = this.heals.length - 1; k >= 0; k--) if ((this.heals[k].t += dt) > 0.8) this.heals.splice(k, 1);
   }
-  // cannonball impact: full damage within half a tile, half damage up to the splash radius
+  // ballista bolt: the units on the 8 tiles around the target take a quarter of a hit (friend or foe)
+  splashBolt(m) {
+    const t = m.target, W = this.W, from = m.shooter.alive ? m.shooter : null;
+    const at = t instanceof Unit ? t.tile : Math.floor(m.ty / TILE) * W + Math.floor(m.tx / TILE);
+    this.impacts.push({ x: m.tx, y: m.ty, t: 0.24 });
+    for (const u of [...this.units]) {
+      if (u === t || !u.targetable || u.inside || cheb(W, u.tile, at) !== 1) continue;
+      u.takeDamage(Math.max(1, Math.round(rollDamage(m.stats, u) * m.def.splash)), m.owner.hostile(u.owner) ? from : null);
+    }
+  }
+  // Holy Vision: a knight lights up a spot of the map for a few seconds
+  addVision(owner, x, y) {
+    const R = RULES.research.holyvision;
+    this.visions.push({ owner, x, y, r: R.radius, t: R.duration });
+  }
+  updateVisions(dt) { for (let k = this.visions.length - 1; k >= 0; k--) if ((this.visions[k].t -= dt) <= 0) this.visions.splice(k, 1); }
+  // cannonball impact: full damage within half a tile, half damage up to the splash radius.
+  // Friendly fire: the blast hurts every unit around, the shooter's own included
+  // (they do not strike back at their own tower).
   explodeShell(m) {
     this.impacts.push({ x: m.tx, y: m.ty, t: 0 });
     const R = (m.stats.splash || 0.5) * TILE + TILE / 2, from = m.shooter.alive ? m.shooter : null;
     for (const u of [...this.units]) {
-      if (!u.targetable || u.inside || !m.owner.hostile(u.owner)) continue;
+      if (!u.targetable || u.inside) continue;
       const d = Math.hypot(u.x - m.tx, u.y - 6 - m.ty);
       if (d > R) continue;
       const dmg = rollDamage(m.stats, u);
-      u.takeDamage(d <= TILE / 2 ? dmg : Math.max(1, Math.round(dmg / 2)), from);
+      u.takeDamage(d <= TILE / 2 ? dmg : Math.max(1, Math.round(dmg / 2)), m.owner.hostile(u.owner) ? from : null);
     }
     if (m.target && !(m.target instanceof Unit) && m.target.targetable) m.target.takeDamage(rollDamage(m.stats, m.target), from);
   }
@@ -206,7 +225,7 @@ class World {
   upgrade(b, player, to) {
     const def = BUILDING_TYPES[to];
     if (!b.built || b.upgrading || b.owner !== player || !b.def.upgrades || !b.def.upgrades.includes(to)) return 'Not possible';
-    if (def.requires && !this.hasBuilt(player, def.requires)) return `Requires a ${BUILDING_TYPES[def.requires].name}`;
+    if (def.requires && !this.hasBuilt(player, def.requires)) return `Requires ${this.reqText(def.requires)}`;
     if (player.gold < def.cost.gold) return 'Not enough gold';
     if (player.wood < def.cost.wood) return 'Not enough lumber';
     player.gold -= def.cost.gold; player.wood -= def.cost.wood;
@@ -269,7 +288,7 @@ class World {
     if (b.researching) return 'Busy researching';
     if (b.upgrading) return 'Busy upgrading';
     const ut = UNIT_TYPES[type];
-    if (ut.requires && !this.hasBuilt(player, ut.requires)) return `Requires a ${BUILDING_TYPES[ut.requires].name}`;
+    if (ut.requires && !this.hasBuilt(player, ut.requires)) return `Requires ${this.reqText(ut.requires)}`;
     const f = this.food(player);
     if (f.used >= f.supply) return 'Not enough food: build more farms';
     if (player.gold < ut.cost.gold) return 'Not enough gold';
@@ -283,7 +302,7 @@ class World {
     if (!def.cost || !peon.def.worker) return 'Not possible';
     if (peon.owner.gold < def.cost.gold) return 'Not enough gold';
     if (peon.owner.wood < def.cost.wood) return 'Not enough lumber';
-    if (def.requires && !this.hasBuilt(peon.owner, def.requires)) return `Requires a ${BUILDING_TYPES[def.requires].name}`;
+    if (def.requires && !this.hasBuilt(peon.owner, def.requires)) return `Requires ${this.reqText(def.requires)}`;
     if (!this.canPlace(type, tx, ty, peon)) return "Can't build there";
     return peon.orderBuild(new Building(type, tx, ty, peon.owner)) || 'Site unreachable';
   }
@@ -301,7 +320,9 @@ class World {
     const id = this.bAt[ty * this.W + tx];
     return id ? this.buildings.find(b => b.id === id) : null;
   }
-  hasBuilt(player, type) { return this.buildings.some(b => b.owner === player && b.type === type && b.built); }
+  hasBuilt(player, type) { return Array.isArray(type) ? type.every(t => this.hasBuilt(player, t)) : this.buildings.some(b => b.owner === player && b.type === type && b.built); }
+  // 'a Blacksmith' / 'a Blacksmith and a Lumber Mill'
+  reqText(req) { return [].concat(req).map(t => 'a ' + BUILDING_TYPES[t].name).join(' and '); }
   hasResearched(player, key) { return !!(player && player.researched && player.researched[key]); }
   // research (e.g. Healing at the barracks): paid up front; the building cannot train meanwhile
   research(b, player, key) {
@@ -492,7 +513,8 @@ class World {
     } else if (r.kind === 'wood') {
       const tree = this.findTreeNear(r.tile % W, (r.tile / W) | 0, this.comp[u.tile]);
       if (u.def.worker && tree >= 0) u.orderChop(tree); else u.orderMove(r.tile % W, (r.tile / W) | 0);
-    } else u.orderMove(r.tile % W, (r.tile / W) | 0);
+    } else if (r.kind === 'group') { if (this.onRallyGroup) this.onRallyGroup(u, b, r.g); }
+    else u.orderMove(r.tile % W, (r.tile / W) | 0);
   }
   stepConstruction(dt) {
     for (const b of this.buildings) {
@@ -562,6 +584,7 @@ class World {
     this.updateMines();
     this.updateDecals(dt);
     this.updateMissiles(dt);
+    this.updateVisions(dt);
     this.stepTraining(dt);
     this.stepConstruction(dt);
     this.updateTowers(dt);

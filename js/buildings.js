@@ -52,7 +52,7 @@ const BUILDING_TYPES = {
   // The 3rd column of the second-to-last row is the oil refinery; the barracks is the 4th one.
   // Swap to [206, 458, 95, 95] to use the 3rd column instead.
   barracks: {
-    name: 'Barracks', sheet: 'buildings', size: 3, rect: [307, 458, 96, 95], trains: ['footman', 'archer'],
+    name: 'Barracks', sheet: 'buildings', size: 3, rect: [307, 458, 96, 95], trains: ['footman', 'archer', 'ballista'],
     half: [307, 558, 96, 92], ...fromRules('barracks'),
   },
   lumbermill: { // wood drop-off, +25 lumber per trip, required for archers
