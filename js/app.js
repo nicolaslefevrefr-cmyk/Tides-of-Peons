@@ -130,6 +130,7 @@
   function resetFog() {
     const n = world.W * world.H;
     fog.explored = new Uint8Array(n).fill(settings.fog === 'explored' ? 1 : 0);
+    (world.exploredMaps || (world.exploredMaps = new Map())).set(world.me, fog.explored); // auto Holy Vision reads it
     fog.visible = new Uint8Array(n);
     fog.alpha = new Float32Array(n).fill(255);
     fog.canvas.width = world.W; fog.canvas.height = world.H;
@@ -625,7 +626,7 @@
       { id: 'attack', label: 'Attack', ph: 'ATK' },
       { id: 'guard', label: 'Guard', ph: 'GRD', hold: true },
       { id: 'heal', label: 'Healing', ph: 'HEA', hold: true, spell: 'healing' },
-      { id: 'vision', label: 'Holy Vision (70 mana): tap any spot of the map or minimap', ph: 'VIS', spell: 'holyvision' },
+      { id: 'vision', label: 'Holy Vision (70 mana): tap any spot of the map or minimap · hold: auto-explore', ph: 'VIS', hold: true, spell: 'holyvision' },
     ],
     ballista: [
       { id: 'move', label: 'Move', ph: 'MOV' },
@@ -751,6 +752,11 @@
       if (!world.hasResearched(world.me, 'healing')) toast('Research Healing at the barracks first');
       else { const on = !ks.every(k => k.autoHeal); ks.forEach(k => k.autoHeal = on); toast(on ? 'Auto-healing on' : 'Auto-healing off'); }
     }
+    if (id === 'vision') {
+      const ks = units.filter(u => u.def.spells && u.def.spells.includes('holyvision'));
+      if (!world.hasResearched(world.me, 'holyvision')) toast('Research Holy Vision at the barracks first');
+      else { const on = !ks.every(k => k.autoVision); ks.forEach(k => k.autoVision = on); toast(on ? 'Auto-exploring with Holy Vision on' : 'Auto-exploring off'); }
+    }
     if (id === 'guard') {
       const sold = units.filter(u => u.def.autoAcquire && !isWorker(u));
       sold.forEach(u => u.orderHold());
@@ -768,6 +774,7 @@
       const ks = units.filter(u => u.def.spells);
       b.classList.toggle('auto', (id === 'repair' && ws.length > 0 && ws.every(p => p.autoRepair)) ||
         (id === 'heal' && ks.length > 0 && ks.every(k => k.autoHeal)) ||
+        (id === 'vision' && ks.length > 0 && ks.every(k => k.autoVision)) ||
         (id === 'guard' && sold.length > 0 && sold.every(u => u.guard)));
     }
   }
@@ -1558,7 +1565,7 @@
         chop: u.chop || null, attack: refOf(u.attackTarget), resume: refOf(u.resumeTarget), attackMove: u.attackMove,
         move: u.target && u.target.tile !== undefined ? u.target.tile : null,
         guard: u.guard ? { ...u.guard, pts: u.guard.pts ? [...u.guard.pts] : undefined } : null, autoRepair: !!u.autoRepair,
-        mana: u.maxMana ? u.mana : undefined, autoHeal: !!u.autoHeal })),
+        mana: u.maxMana ? u.mana : undefined, autoHeal: !!u.autoHeal, autoVision: !!u.autoVision })),
       decals: w.decals,
       fog: fog.explored ? Array.from(fog.explored).join('') : null,
       groups: groups.map(g => g.map(refOf)),
@@ -1618,6 +1625,7 @@
       if (s.autoRepair) u.autoRepair = true;
       if (s.mana !== undefined && u.maxMana) u.mana = s.mana;
       if (s.autoHeal) u.autoHeal = true;
+      if (s.autoVision) u.autoVision = true;
     }
     d.players.forEach((p, i) => {
       if (!p.ai || !AI_TYPES[p.ai.type]) return;

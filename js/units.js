@@ -68,7 +68,7 @@ const MISSILE_TYPES = {
   cannonball: { sheet: 'missiles', speed: 700, ballistic: true, arc: 0, frames: CANNONBALL_FRAMES, impact: CANNON_IMPACT_FRAMES },
   arrow: { sheet: 'missiles', speed: 420, frames: [[821, 116, 3, 30], [852, 120, 21, 23], [888, 131, 30, 3], [931, 121, 23, 21], [981, 116, 3, 30]] },
   // ballista bolt: the tower's arrow, faster, with splash damage around the target
-  bolt: { sheet: 'missiles', speed: 520, splash: 0.25, frames: [[821, 116, 3, 30], [852, 120, 21, 23], [888, 131, 30, 3], [931, 121, 23, 21], [981, 116, 3, 30]] },
+  bolt: { sheet: 'missiles', speed: 520, splash: 0.25, frames: [[322, 5, 13, 46], [347, 9, 39, 38], [398, 19, 50, 15], [457, 9, 38, 39], [508, 6, 13, 46]] }, // the big ballista bolts
 };
 const DEATH_FRAME_TIME = 0.45, CORPSE_TIME = 10;
 
@@ -269,6 +269,18 @@ class Unit {
     this.world.heals.push({ x: this.x, y: this.y - 8, t: 0 });
     return true;
   }
+  // auto Holy Vision: reveal, now and then, the spot that uncovers the most unknown land
+  scanVision(dt) {
+    if ((this.visionT = (this.visionT || 0) + dt) < 1) return;
+    this.visionT = 0;
+    const R = RULES.research.holyvision, w = this.world;
+    // with auto-healing on too, healing keeps its 100 mana
+    if (!this.canVision() || this.mana < R.mana + (this.autoHeal ? RULES.research.healing.minMana : 0)) return;
+    const last = w.autoVisionAt || (w.autoVisionAt = new Map());
+    if (w.time - (last.get(this.owner) ?? -1e9) < R.duration + 1) return; // one knight at a time, after the fog has caught up
+    const spot = w.bestVisionSpot(this.owner);
+    if (spot && this.castVision(spot[0], spot[1])) last.set(this.owner, w.time);
+  }
   canHeal() { return !!(this.def.spells && this.def.spells.includes('healing') && this.world.hasResearched(this.owner, 'healing')); }
   healable(u) {
     return u && u instanceof Unit && u !== this && u.targetable && u.def.organic !== false && u.owner === this.owner && u.hp < u.maxHp;
@@ -450,6 +462,15 @@ class Unit {
     this.world.simulating = sim;
   }
 
+  // closest hostile building within `radius` tiles (edge distance)
+  findEnemyBuilding(radius) {
+    let best = null, bd = Infinity;
+    for (const b of this.world.buildings) {
+      if (!b.targetable || !this.owner.hostile(b.owner)) continue;
+      const d = distTo(this, b); if (d <= radius && d < bd) { bd = d; best = b; }
+    }
+    return best;
+  }
   // closest hostile unit within `radius` tiles
   findEnemy(radius) {
     let best = null, bd = Infinity;
@@ -620,6 +641,7 @@ class Unit {
     this.watchdog(dt);
     if (this.casting) { this.updateCasting(dt); return; }
     if (this.autoHeal) { this.scanHeal(dt); if (this.casting) return; }
+    if (this.autoVision) this.scanVision(dt);
     if (this.healTarget) { this.updateHeal(dt); this.updateMove(dt); return; }
     // leash: an automatic fight (retaliation, enemy in sight, computer defence) is not chased across the map
     if (this.attackTarget && this.leash && cheb(this.world.W, this.tile, this.leash.tile) > this.leash.r) { this.giveUpFight(); return; }
@@ -640,7 +662,8 @@ class Unit {
     if (!this.def.autoAcquire || !(idle || this.attackMove >= 0)) return;
     if ((this.scanT += dt) < 0.5) return;
     this.scanT = 0;
-    const e = this.squadTarget() || this.findEnemy(this.stats.sight);
+    // units first; with none around, an enemy building in sight
+    const e = this.squadTarget() || this.findEnemy(this.stats.sight) || this.findEnemyBuilding(this.stats.sight);
     if (e) { this.fightFrom(e, this.stats.sight + (this.attackMove >= 0 ? 10 : 7)); return; }
     if (idle && this.attackMove >= 0) { // resume the attack-move after a fight
       if (this.tile === this.attackMove || !this.orderAttackMove(this.attackMove % this.world.W, (this.attackMove / this.world.W) | 0)) this.attackMove = -1;

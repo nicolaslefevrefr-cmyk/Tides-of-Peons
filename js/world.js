@@ -177,6 +177,27 @@ class World {
     const R = RULES.research.holyvision;
     this.visions.push({ owner, x, y, r: R.radius, t: R.duration });
   }
+  // explored tiles of a player (the human's fog, or an AI's knowledge): registered by them
+  exploredOf(player) { return this.exploredMaps ? this.exploredMaps.get(player) : null; }
+  // the spot where Holy Vision reveals the most unexplored tiles: the whole circle inside the map
+  // (no corners or edges that waste it), not on known land, not under a vision still running
+  bestVisionSpot(player) {
+    const ex = this.exploredOf(player); if (!ex) return null;
+    const W = this.W, H = this.H, r = RULES.research.holyvision.radius;
+    // integral image of the unexplored tiles: any square counted in O(1)
+    const S = new Int32Array((W + 1) * (H + 1));
+    for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += ex[y * W + x] ? 0 : 1; S[(y + 1) * (W + 1) + x + 1] = S[y * (W + 1) + x + 1] + row; } }
+    const box = (x0, y0, x1, y1) => S[y1 * (W + 1) + x1] - S[y0 * (W + 1) + x1] - S[y1 * (W + 1) + x0] + S[y0 * (W + 1) + x0];
+    const inner = Math.round(r * 0.7); // a square inside the circle
+    let best = [], bs = Math.round((2 * inner + 1) ** 2 * 0.5); // at least half of it unknown
+    for (let y = r; y < H - r; y++) for (let x = r; x < W - r; x++) {
+      if (ex[y * W + x]) continue;
+      if (this.visions.some(v => v.owner === player && Math.hypot(v.x - x, v.y - y) < v.r * 1.6)) continue;
+      const n = box(x - inner, y - inner, x + inner + 1, y + inner + 1);
+      if (n > bs) { bs = n; best = [[x, y]]; } else if (n === bs && best.length) best.push([x, y]);
+    }
+    return best.length ? best[Math.floor(Math.random() * best.length)] : null;
+  }
   updateVisions(dt) { for (let k = this.visions.length - 1; k >= 0; k--) if ((this.visions[k].t -= dt) <= 0) this.visions.splice(k, 1); }
   // cannonball impact: full damage within half a tile, half damage up to the splash radius.
   // Friendly fire: the blast hurts every unit around, the shooter's own included

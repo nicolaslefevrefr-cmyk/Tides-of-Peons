@@ -26,6 +26,7 @@ class AIKnowledge {
     this.world = world; this.player = player;
     const n = world.W * world.H;
     this.explored = new Uint8Array(n); this.visible = new Uint8Array(n);
+    (world.exploredMaps || (world.exploredMaps = new Map())).set(player, this.explored); // for auto Holy Vision
     this.known = new Map(); // enemy building id -> { b, type, x, y, last }
     this.lastHit = null;    // where we were last hit from { x, y, t }
     this.CELL = 8; this.cw = Math.ceil(world.W / 8); this.ch = Math.ceil(world.H / 8);
@@ -131,12 +132,17 @@ class PlayerView {
     const w = this.world, s = BUILDING_TYPES[type].size, out = [];
     const cx = near.cx / TILE, cy = near.cy / TILE;
     const roads = type === 'townhall' ? [] : this.roads();
+    // other buildings (and the ones peasants are on their way to build) stay at least GAP free tiles away,
+    // so that units can always walk between them
+    const GAP = 2, others = [...w.buildings.filter(b => b.type !== 'mine'),
+      ...w.units.filter(u => u.job && u.job.kind === 'build' && u.job.plan).map(u => u.job.plan)];
+    const spaced = (x, y) => others.every(b => Math.max(b.tx - (x + s), x - (b.tx + b.w), b.ty - (y + s), y - (b.ty + b.h)) >= GAP);
     const segDist = (px, py, r) => { const [ax, ay, bx, by] = r, vx = bx - ax, vy = by - ay, l = vx * vx + vy * vy || 1;
       const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / l)); return Math.hypot(px - ax - t * vx, py - ay - t * vy); };
     for (let y = Math.floor(cy - maxD); y <= cy + maxD; y++) for (let x = Math.floor(cx - maxD); x <= cx + maxD; x++) {
       const d = Math.hypot(x + s / 2 - cx, y + s / 2 - cy);
       if (d < minD || d > maxD) continue;
-      if (!w.canPlace(type, x, y, builder)) continue;
+      if (!w.canPlace(type, x, y, builder) || !spaced(x, y)) continue;
       if (roads.some(r => segDist(x + s / 2, y + s / 2, r) < s / 2 + 2)) continue; // keeps the gold roads open
       // keep a free ring so the base never walls itself in
       let ring = true;
