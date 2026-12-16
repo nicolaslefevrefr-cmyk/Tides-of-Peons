@@ -49,6 +49,7 @@ const UNIT_TYPES = {
     attackFrameTime: 0.35, attackCycle: 3.5,
     ...unitRules('ballista'),
     worker: false, retaliate: true, autoAcquire: true, organic: false, machine: true, corpseTime: 1.2, power: 0.15,
+    minRange: 1, // cannot shoot an adjacent enemy
   },
   archer: {
     name: 'Archer', sheet: 'archer', frames: UNIT_FRAMES.archer, cls: 'Unit', ph: 'ARC',
@@ -421,7 +422,7 @@ class Unit {
       }
       return false;
     };
-    const near = (e, r) => e && e !== avoid && e.targetable && e instanceof Unit && this.owner.hostile(e.owner) && cheb(W, this.tile, e.tile) <= r && reachable(e);
+    const near = (e, r) => e && e !== avoid && e.targetable && e instanceof Unit && this.owner.hostile(e.owner) && cheb(W, this.tile, e.tile) <= r && cheb(W, this.tile, e.tile) > (this.def.minRange || 0) && reachable(e);
     const score = e => tacticScore(sq.rule, e, cheb(W, this.tile, e.tile));
     const lock = sq.focus ? sq : (this.tLock || (this.tLock = { target: null, since: 0 }));
     const alive = lock.target && lock.target.targetable;
@@ -467,17 +468,18 @@ class Unit {
     let best = null, bd = Infinity;
     for (const b of this.world.buildings) {
       if (!b.targetable || !this.owner.hostile(b.owner)) continue;
-      const d = distTo(this, b); if (d <= radius && d < bd) { bd = d; best = b; }
+      const d = distTo(this, b); if (d <= radius && d > (this.def.minRange || 0) && d < bd) { bd = d; best = b; }
     }
     return best;
   }
   // closest hostile unit within `radius` tiles
   findEnemy(radius) {
     let best = null, bd = Infinity;
+    const min = this.def.minRange || 0;
     for (const u of this.world.units) {
       if (!u.targetable || !this.owner.hostile(u.owner)) continue;
       const d = cheb(this.world.W, this.tile, u.tile);
-      if (d <= radius && d < bd) { bd = d; best = u; }
+      if (d <= radius && d > min && d < bd) { bd = d; best = u; }
     }
     return best;
   }
@@ -582,6 +584,16 @@ class Unit {
       return false;
     }
     const range = this.stats.range, isUnit = t instanceof Unit;
+    // too close to shoot (ballista): another target, else back off a few tiles
+    if (this.def.minRange && !this.step && distTo(this, t) <= this.def.minRange) {
+      const e = this.findEnemy(this.stats.sight);
+      if (e) { this.orderAttack(e, true); return false; }
+      const dx = Math.sign(this.tx - t.tx) || 1, dy = Math.sign(this.ty - t.ty), W2 = this.world.W;
+      const sim = this.world.simulating; this.world.simulating = true;
+      this.orderMove(Math.max(0, Math.min(W2 - 1, this.tx + dx * 3)), Math.max(0, Math.min(this.world.H - 1, this.ty + dy * 3)));
+      this.world.simulating = sim;
+      return false;
+    }
     // hitting a building: switch to enemy soldiers that come close (like the original game)
     if (!isUnit && this.def.autoAcquire && (this.scanT += dt) > 0.5) {
       this.scanT = 0;

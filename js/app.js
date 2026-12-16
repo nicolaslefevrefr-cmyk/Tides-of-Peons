@@ -644,6 +644,8 @@
       { id: 'res:swords2', label: 'Upgrade Swords (+2 damage)', ph: 'SW2', research: 'swords2' },
       { id: 'res:shields1', label: 'Upgrade Shields (+2 armor)', ph: 'SH1', research: 'shields1' },
       { id: 'res:shields2', label: 'Upgrade Shields (+2 armor)', ph: 'SH2', research: 'shields2' },
+      { id: 'res:ballista1', label: 'Upgrade Ballista (+15 piercing damage)', ph: 'BA1', research: 'ballista1' },
+      { id: 'res:ballista2', label: 'Upgrade Ballista 2 (+15 piercing damage)', ph: 'BA2', research: 'ballista2' },
     ],
     lumbermill: [
       { id: 'res:arrows1', label: 'Upgrade Arrows (+1 damage)', ph: 'AR1', research: 'arrows1' },
@@ -901,7 +903,7 @@
   const ICON_SHEET = { x0: 6, y0: 5, dx: 49, dy: 41, w: 46, h: 38, W: 500, H: 745 };
   const ICONS = { // [row, column] in the sheet
     peon: [0, 0], footman: [0, 2], archer: [0, 4], knight: [1, 0], ballista: [1, 6], heal: [10, 7], vision: [10, 6],
-    farm: [3, 8], blacksmith: [4, 5], stables: [5, 6], keep: [6, 6], swords1: [11, 6], swords2: [11, 7], shields1: [16, 4], shields2: [16, 5], arrows1: [12, 4], arrows2: [12, 5], scouttower: [6, 0], guardtower: [7, 5], cannontower: [7, 6], townhall: [4, 0], barracks: [4, 2], lumbermill: [4, 4], mine: [7, 4], keep: [6, 6],
+    farm: [3, 8], blacksmith: [4, 5], stables: [5, 6], keep: [6, 6], swords1: [11, 6], swords2: [11, 7], ballista1: [14, 0], ballista2: [14, 1], shields1: [16, 4], shields2: [16, 5], arrows1: [12, 4], arrows2: [12, 5], scouttower: [6, 0], guardtower: [7, 5], cannontower: [7, 6], townhall: [4, 0], barracks: [4, 2], lumbermill: [4, 4], mine: [7, 4], keep: [6, 6],
     move: [8, 3], repair: [8, 5], harvest: [8, 6], build: [8, 7], buildAdv: [8, 8], returnGoods: [8, 9],
     cancel: [9, 1], attackSword: [11, 6], attackArrow: [12, 4], stop: [16, 4], patrol: [17, 0], stand: [17, 2], guard: [17, 7],
   };
@@ -930,7 +932,7 @@
   const entityIcon = e => isUnit(e) ? e.type : e.type;
   const CMD_ICON = { move: 'move', stop: 'stop', harvest: 'harvest', build: 'build', repair: 'repair', patrol: 'patrol', stand: 'stand',
     back: 'cancel', rally: 'move', upgrade: 'keep', knight: 'knight', 'b:farm': 'farm', 'b:barracks': 'barracks', 'b:townhall': 'townhall',
-    'b:lumbermill': 'lumbermill', 'b:scouttower': 'scouttower', 'up:guardtower': 'guardtower', 'up:cannontower': 'cannontower', cancelUp: 'cancel', cancelBuild: 'cancel', 'train:peon': 'peon', 'train:footman': 'footman', 'train:archer': 'archer', 'train:knight': 'knight', 'train:ballista': 'ballista', heal: 'heal', vision: 'vision', 'res:holyvision': 'vision', 'res:healing': 'heal', 'res:swords1': 'swords1', 'res:swords2': 'swords2', 'res:shields1': 'shields1', 'res:shields2': 'shields2', 'res:arrows1': 'arrows1', 'res:arrows2': 'arrows2', 'b:blacksmith': 'blacksmith', 'b:stables': 'stables', 'up:keep': 'keep', cancelRes: 'cancel', guard: 'guard' };
+    'b:lumbermill': 'lumbermill', 'b:scouttower': 'scouttower', 'up:guardtower': 'guardtower', 'up:cannontower': 'cannontower', cancelUp: 'cancel', cancelBuild: 'cancel', 'train:peon': 'peon', 'train:footman': 'footman', 'train:archer': 'archer', 'train:knight': 'knight', 'train:ballista': 'ballista', heal: 'heal', vision: 'vision', 'res:holyvision': 'vision', 'res:healing': 'heal', 'res:swords1': 'swords1', 'res:swords2': 'swords2', 'res:shields1': 'shields1', 'res:shields2': 'shields2', 'res:arrows1': 'arrows1', 'res:arrows2': 'arrows2', 'res:ballista1': 'ballista1', 'res:ballista2': 'ballista2', 'b:blacksmith': 'blacksmith', 'b:stables': 'stables', 'up:keep': 'keep', cancelRes: 'cancel', guard: 'guard' };
   const attackIcon = () => { const u = selected && isUnit(selected) ? selected : myUnits()[0]; return u && u.def.missile ? 'attackArrow' : 'attackSword'; };
 
   // icon placeholders (real 32x32 icons will replace the codes later)

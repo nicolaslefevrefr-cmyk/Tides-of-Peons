@@ -566,8 +566,8 @@ const BT_STEPS = {
   research: BT.sel('Upgrades',
     BT.cond('swords and shields done', bb => bb.ctx.facts.upgraded),
     BT.act('research', bb => {
-      for (const key of ['swords1', 'shields1', 'arrows1']) {
-        const R = RULES.research[key]; if (bb.ai.world.hasResearched(bb.ai.player, key)) continue;
+      for (const key of ['swords1', 'shields1', 'arrows1', ...(bb.view.units('ballista').length >= 2 ? ['ballista1', 'ballista2'] : [])]) {
+        const R = RULES.research[key]; if (bb.ai.world.hasResearched(bb.ai.player, key) || (R.after && !bb.ai.world.hasResearched(bb.ai.player, R.after))) continue;
         if (bb.ai.world.buildings.some(b => b.owner === bb.ai.player && b.researching && b.researching.key === key)) continue;
         const b = bb.view.buildings(R.at, true).find(b => !b.researching && !b.queue.length);
         if (b && bb.view.canAfford(R)) bb.cmd.research(b, key);

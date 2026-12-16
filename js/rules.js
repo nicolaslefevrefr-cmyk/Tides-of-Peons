@@ -66,6 +66,9 @@ const RULES = {
     // lumber mill
     arrows1:  { name: 'Upgrade Arrows', gold: 300, wood: 300, time: 200, at: 'lumbermill', units: ['archer'], piercing: 1 },
     arrows2:  { name: 'Upgrade Arrows 2', gold: 900, wood: 500, time: 250, at: 'lumbermill', after: 'arrows1', units: ['archer'], piercing: 1 },
+    // ballista bolts (blacksmith): +15 piercing damage each
+    ballista1: { name: 'Upgrade Ballista', gold: 1500, wood: 0, time: 250, at: 'blacksmith', units: ['ballista'], piercing: 15 },
+    ballista2: { name: 'Upgrade Ballista 2', gold: 4000, wood: 0, time: 250, at: 'blacksmith', after: 'ballista1', units: ['ballista'], piercing: 15 },
   },
   // repairing a whole building costs this share of its price (and takes its build time)
   repair: { costShare: 0.3 },

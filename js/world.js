@@ -226,7 +226,8 @@ class World {
         t = null; let bd = Infinity;
         for (const u of this.units) {
           if (!u.targetable || u.inside || !b.owner.hostile(u.owner) || !inRange(u)) continue;
-          const d = Math.hypot(u.x - b.cx, u.y - b.cy); if (d < bd) { bd = d; t = u; }
+          const d = Math.hypot(u.x - b.cx, u.y - b.cy) - (u.type === 'ballista' ? 1e6 : 0); // ballistas first (priority 1)
+          if (d < bd) { bd = d; t = u; }
         }
         b.shootTarget = t;
       }

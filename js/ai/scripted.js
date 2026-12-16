@@ -288,7 +288,8 @@ class StrategicAI extends AIController {
     if (this.level !== 'easy' && L.mix.knight && keepB && built('blacksmith') && !has('stables') && view.gold > 1300 && this.tryBuild(view, cmd, 'stables', view.buildings('keep', true)[0])) return;
     // upgrades when rich: swords, shields (blacksmith), arrows (lumber mill)
     if (this.level !== 'easy' && view.gold > 1500 && this.army(view).length >= (L.upgradeArmy ?? 4)) {
-      for (const key of ['swords1', 'shields1', 'arrows1', 'swords2', 'shields2', 'arrows2']) {
+      const bal = view.units('ballista').length >= 2; // ballista bolts only when there are ballistas to use them
+      for (const key of ['swords1', 'shields1', 'arrows1', 'swords2', 'shields2', 'arrows2', ...(bal ? ['ballista1', 'ballista2'] : [])]) {
         const R = RULES.research[key];
         if (this.world.hasResearched(this.player, key) || (R.after && !this.world.hasResearched(this.player, R.after))) continue;
         if (this.world.buildings.some(b => b.owner === this.player && b.researching && b.researching.key === key)) continue;
