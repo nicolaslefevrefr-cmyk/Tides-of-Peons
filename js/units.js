@@ -44,9 +44,9 @@ const UNIT_TYPES = {
   },
   ballista: {
     name: 'Ballista', sheet: 'ballista', frames: UNIT_FRAMES.ballista, cls: 'Unit', ph: 'BAL',
-    anims: { stand: [0], walk: [0, 1], attack: [2, 3, 3, 3, 3, 3, 3], death: [3] }, // aim, release, then reload
+    anims: { stand: [0], walk: [0, 1], attack: [2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3], death: [3] }, // aim, release, then reload
     hitFrame: 1, missile: 'bolt',
-    attackFrameTime: 0.35, attackCycle: 3.5,
+    attackFrameTime: 0.35, attackCycle: 5,
     ...unitRules('ballista'),
     worker: false, retaliate: true, autoAcquire: true, organic: false, machine: true, corpseTime: 1.2, power: 0.15,
     minRange: 1, // cannot shoot an adjacent enemy
@@ -151,10 +151,17 @@ function findPathToBuilding(world, sx, sy, b, blocked) {
 }
 
 // path to a free tile from which `target` (unit or building) is within `range` tiles
+// round distance, the same circle as the fog of war (in sight when dx² + dy² <= r² + r): a unit never shoots
+// or picks a target in the corners of a square range that its sight circle does not cover
+function rdist(dx, dy) {
+  const s = dx * dx + dy * dy;
+  return s <= 2 ? Math.max(Math.abs(dx), Math.abs(dy)) : Math.ceil((Math.sqrt(1 + 4 * s) - 1) / 2 - 1e-9);
+}
+const rtiles = (W, a, b) => rdist(a % W - b % W, ((a / W) | 0) - ((b / W) | 0));
 function findPathInRange(world, sx, sy, target, range, blocked) {
   const W = world.W, isU = target instanceof Unit;
-  const d = (x, y) => isU ? Math.max(Math.abs(x - target.tx), Math.abs(y - target.ty))
-    : Math.max(target.tx - x, 0, x - (target.tx + target.w - 1), target.ty - y, y - (target.ty + target.h - 1));
+  const d = (x, y) => isU ? rdist(x - target.tx, y - target.ty)
+    : rdist(Math.max(target.tx - x, 0, x - (target.tx + target.w - 1)), Math.max(target.ty - y, 0, y - (target.ty + target.h - 1)));
   return findPathGeneric(world, sx, sy, i => { const x = i % W, y = (i / W) | 0; return d(x, y) <= range && d(x, y) > 0 && !blocked(i); },
     (x, y) => Math.max(0, d(x, y) - range), blocked);
 }
@@ -169,9 +176,9 @@ function findPathNextTo(world, sx, sy, goal, blocked) {
 const cheb = (W, a, b) => Math.max(Math.abs(a % W - b % W), Math.abs(((a / W) | 0) - ((b / W) | 0)));
 // tile distance from a unit to an attack target (unit or building footprint)
 function distTo(u, t) {
-  if (t instanceof Unit) return cheb(u.world.W, u.tile, t.tile);
+  if (t instanceof Unit) return rtiles(u.world.W, u.tile, t.tile);
   const dx = Math.max(t.tx - u.tx, 0, u.tx - (t.tx + t.w - 1)), dy = Math.max(t.ty - u.ty, 0, u.ty - (t.ty + t.h - 1));
-  return Math.max(dx, dy);
+  return rdist(dx, dy);
 }
 
 // Warcraft II: (basic damage - armor) + piercing damage, then a random 50-100 %
@@ -422,7 +429,7 @@ class Unit {
       }
       return false;
     };
-    const near = (e, r) => e && e !== avoid && e.targetable && e instanceof Unit && this.owner.hostile(e.owner) && cheb(W, this.tile, e.tile) <= r && cheb(W, this.tile, e.tile) > (this.def.minRange || 0) && reachable(e);
+    const near = (e, r) => e && e !== avoid && e.targetable && e instanceof Unit && this.owner.hostile(e.owner) && rtiles(W, this.tile, e.tile) <= r && rtiles(W, this.tile, e.tile) > (this.def.minRange || 0) && reachable(e);
     const score = e => tacticScore(sq.rule, e, cheb(W, this.tile, e.tile));
     const lock = sq.focus ? sq : (this.tLock || (this.tLock = { target: null, since: 0 }));
     const alive = lock.target && lock.target.targetable;
@@ -478,7 +485,7 @@ class Unit {
     const min = this.def.minRange || 0;
     for (const u of this.world.units) {
       if (!u.targetable || !this.owner.hostile(u.owner)) continue;
-      const d = cheb(this.world.W, this.tile, u.tile);
+      const d = rtiles(this.world.W, this.tile, u.tile);
       if (d <= radius && d > min && d < bd) { bd = d; best = u; }
     }
     return best;
@@ -536,7 +543,7 @@ class Unit {
         (!this.attackTarget || !(this.attackTarget instanceof Unit)) && !this.moving && !this.casting) this.fightFrom(from, this.stats.sight + 7);
     // a unit of a group with a tactic that cannot hit its chosen target answers whoever is hitting it
     else if (this.squad != null && from instanceof Unit && from.targetable && this.attackTarget && this.attackTarget !== from && !this.casting &&
-        this.def.autoAcquire && cheb(this.world.W, this.tile, from.tile) <= this.stats.range &&
+        this.def.autoAcquire && rtiles(this.world.W, this.tile, from.tile) <= this.stats.range &&
         (!this.attackTarget.targetable || distTo(this, this.attackTarget) > this.stats.range) && !(this.playerTarget && this.playerTarget === this.attackTarget)) {
       const sim = this.world.simulating; this.world.simulating = true;
       this.orderAttack(from, true); if (this.tLock) { this.tLock.target = from; this.tLock.since = this.world.time; }

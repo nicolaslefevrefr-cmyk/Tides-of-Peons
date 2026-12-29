@@ -1511,9 +1511,9 @@
       $('#endTitle').textContent = me.defeated ? 'Defeat' : 'Victory!';
       $('#endText').textContent = me.defeated ? 'Your forces have been wiped out.' : 'The enemy has no units left.';
       const foe = foes[0], m = Math.floor(world.time / 60), sec = Math.floor(world.time % 60);
-      const row = (label, k) => `<tr><td>${label}</td><td>${me.stats ? me.stats[k] : '-'}</td><td>${foe && foe.stats ? foe.stats[k] : '-'}</td></tr>`;
+      const row = (label, k) => `<tr><td>${label}</td><td>${me.stats ? me.stats[k] ?? 0 : '-'}</td><td>${foe && foe.stats ? foe.stats[k] ?? 0 : '-'}</td></tr>`;
       $('#endStats').innerHTML = `<tr><th></th><th>You</th><th>Enemy</th></tr>` +
-        row('Units trained', 'unitsTrained') + row('Units lost', 'unitsLost') + row('Kills', 'kills') +
+        row('Peasants trained', 'peonsTrained') + row('Soldiers trained', 'soldiersTrained') + row('Units lost', 'unitsLost') + row('Kills', 'kills') +
         row('Buildings built', 'buildingsBuilt') + row('Buildings lost', 'buildingsLost') + row('Buildings razed', 'razed') +
         row('Gold mined', 'gold') + row('Lumber harvested', 'wood') +
         `<tr><td>Time</td><td colspan="2">${m}:${String(sec).padStart(2, '0')}</td></tr>`;

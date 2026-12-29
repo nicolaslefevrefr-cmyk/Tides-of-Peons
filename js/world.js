@@ -40,7 +40,7 @@ class World {
   addPlayer(name, team, human) {
     const p = new Player(this.players.length, name, team, human);
     p.gold = World.START.gold; p.wood = World.START.wood;
-    p.stats = { unitsTrained: 0, unitsLost: 0, kills: 0, buildingsBuilt: 0, buildingsLost: 0, razed: 0, gold: 0, wood: 0 };
+    p.stats = { unitsTrained: 0, peonsTrained: 0, soldiersTrained: 0, unitsLost: 0, kills: 0, buildingsBuilt: 0, buildingsLost: 0, razed: 0, gold: 0, wood: 0 };
     this.players.push(p);
     if (human && !this.me) this.me = p;
     return p;
@@ -169,7 +169,8 @@ class World {
     this.impacts.push({ x: m.tx, y: m.ty, t: 0.24 });
     for (const u of [...this.units]) {
       if (u === t || !u.targetable || u.inside || cheb(W, u.tile, at) !== 1) continue;
-      u.takeDamage(Math.max(1, Math.round(rollDamage(m.stats, u) * m.def.splash)), m.owner.hostile(u.owner) ? from : null);
+      const own = !m.owner.hostile(u.owner); // friendly fire: half the splash (the crew aims away from its own men)
+      u.takeDamage(Math.max(1, Math.round(rollDamage(m.stats, u) * m.def.splash * (own ? 0.5 : 1))), own ? null : from);
     }
   }
   // Holy Vision: a knight lights up a spot of the map for a few seconds
@@ -565,7 +566,7 @@ class World {
       }
       if (spot < 0) { b.trainT = ut.trainTime; continue; } // wait for room
       const p = this.spawnUnit(b.queue[0], spot, b.owner); p.dir = 4;
-      if (b.owner.stats) b.owner.stats.unitsTrained++;
+      if (b.owner.stats) { b.owner.stats.unitsTrained++; b.owner.stats[p.def.worker ? 'peonsTrained' : 'soldiersTrained'] = (b.owner.stats[p.def.worker ? 'peonsTrained' : 'soldiersTrained'] || 0) + 1; }
       this.applyRally(p, b);
       b.queue.shift(); b.trainT = 0;
       if (this.onTrained) this.onTrained(p, b);

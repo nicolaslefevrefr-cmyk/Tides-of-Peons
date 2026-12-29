@@ -166,7 +166,7 @@
   let workers = [];
   function ensureWorkers(n) {
     while (workers.length < n) {
-      const w = new Worker('js/sim-worker.js?v=29');
+      const w = new Worker('js/sim-worker.js?v=30');
       const slot = { w, job: null, id: workers.length };
       w.onmessage = e => onResult(slot, e.data);
       w.onerror = e => { console.error(e); onResult(slot, { error: e.message || 'worker error' }); };

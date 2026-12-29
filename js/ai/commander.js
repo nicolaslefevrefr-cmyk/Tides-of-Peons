@@ -271,9 +271,9 @@ class CommanderAI extends HardcoreAI {
   static levelFor(P) {
     const base = AI_LEVELS.hardcore;
     return { ...base, name: 'Commander', interval: 0.4, budget: 12,
-      peons: Math.round(12 + P.greed * 12), peonsPerMine: 5, peonMargin: Math.round(10 + P.greed * 10),
+      peons: Math.round(10 + P.greed * 8), peonsPerMine: 5, peonMargin: Math.round(6 + P.greed * 6),
       towers: Math.round(P.caution * 3), margin: 0.9 + P.caution * 0.9, retreat: 0.3 + P.caution * 0.4,
-      mix: { footman: 3, archer: 2, knight: 2, ballista: 1 }, adapt: P.adaptability > 0.4 ? 1 : 0,
+      mix: { footman: 3, archer: 2, knight: 2, ballista: 1 }, adapt: P.adaptability > 0.4 ? 1 : 0, keepQueued: 2,
       raidSize: Math.round(1 + P.opportunism * 3), raidStart: 200, raidEvery: Math.round(150 - P.opportunism * 90), raidMinArmy: 5,
       defenceShare: 0.1 + P.caution * 0.3, defenceMax: Math.round(2 + P.caution * 5), fleeHp: 0.2 + P.caution * 0.25,
       firstAttack: Math.round(120 + P.greed * 180), waveMin: 4, waveGrow: 0, waveMax: 40, upgradeReserve: 500, upgradeArmy: 3 };
@@ -295,7 +295,7 @@ class CommanderAI extends HardcoreAI {
       const i = s.y * this.world.W + s.x; if (!this.k.visible[i]) continue;
       const u = this.world.unitById(id); if (!u || !u.alive) { this.intel.seen.delete(id); this.seenTypes.delete(id); }
     }
-    this.L = { ...this.baseL, mix: this.baseL.adapt === 0 ? this.baseL.mix : this.counterMix(view), keepQueued: view.gold > 2000 ? 3 : 1 }; // adapt the army to what was seen
+    this.L = { ...this.baseL, mix: this.baseL.adapt === 0 ? this.baseL.mix : this.counterMix(view), keepQueued: view.gold > 2000 ? 3 : 2 }; // adapt the army to what was seen
     const hall = view.halls()[0] || view.buildings().find(b => b.def.hall);
     if (hall) this.home = [hall.cx / TILE, hall.cy / TILE];
     for (const id of [...this.roles.keys()]) if (!this.world.units.some(u => u.id === id && u.alive)) this.roles.delete(id);
@@ -331,7 +331,7 @@ class CommanderAI extends HardcoreAI {
     const now = this.world.time, army = this.army(view), threats = this.threats(view);
     const has = t => view.buildings(t, true).length > 0, food = view.food();
     const armyPower = army.reduce((s, u) => s + combatPower(u), 0);
-    const enemyEst = Math.max(this.enemyArmyEstimate(view), 600 + now * 4); // the unknown is not zero
+    const enemyEst = Math.max(this.enemyArmyEstimate(view), 300 + now * 2.5); // the unknown is not zero
     const threatPower = threats.reduce((s, e) => s + combatPower(e), 0);
     const home = army.filter(u => this.role(u) !== 'attack' && this.role(u) !== 'raid');
     const homePower = home.reduce((s, u) => s + combatPower(u), 0);

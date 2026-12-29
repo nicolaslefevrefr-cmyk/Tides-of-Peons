@@ -18,7 +18,7 @@ function report(world, pl) {
     units: { peon: count('peon'), footman: count('footman'), archer: count('archer'), knight: count('knight') },
     buildings: world.buildings.filter(b => b.owner === pl && b.alive).length,
     halls: world.buildings.filter(b => b.owner === pl && b.alive && b.def.hall).length,
-    trained: s.unitsTrained || 0, lost: s.unitsLost || 0, kills: s.kills || 0, razed: s.razed || 0,
+    trained: s.unitsTrained || 0, soldiers: s.soldiersTrained || 0, peons: s.peonsTrained || 0, lost: s.unitsLost || 0, kills: s.kills || 0, razed: s.razed || 0,
     gold: s.gold || 0, wood: s.wood || 0, researched: Object.keys(pl.researched || {}).length,
   };
 }

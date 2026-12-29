@@ -24,10 +24,10 @@ const AI_LEVELS = {
     mix: { footman: 3, archer: 3, knight: 2, ballista: 1 }, scout: true, pullPeons: true, keepQueued: 1, armyReserve: 2,
   },
   hardcore: {
-    name: 'Hardcore', interval: 0.4, budget: 12, peons: 16, peonsPerHall: 8, barracks: 3, barracksAt: 4, secondBarracksAt: 8,
-    lumbermill: 'early', towers: 2, research: true, expand: true, repair: true, expandEarly: { peons: 10, gold: 1300, army: 5 }, keepAt: 2100, peonsBeforeArmy: 10,
-    firstAttack: 260, waveMin: 8, waveGrow: 4, waveMax: 26, margin: 1.5, micro: true, retreat: 0.55, regroup: true,
-    mix: { footman: 3, archer: 2, knight: 2, ballista: 1 }, scout: true, pullPeons: true, keepQueued: 1, armyReserve: 0,
+    name: 'Hardcore', interval: 0.4, budget: 12, peons: 14, peonsPerHall: 7, barracks: 4, barracksAt: 4, secondBarracksAt: 7,
+    lumbermill: 'early', towers: 1, research: true, expand: true, repair: true, expandEarly: { peons: 10, gold: 1300, army: 5 }, keepAt: 2100, peonsBeforeArmy: 8,
+    firstAttack: 200, waveMin: 6, waveGrow: 3, waveMax: 26, margin: 1.1, micro: true, retreat: 0.45, regroup: true,
+    mix: { footman: 3, archer: 2, knight: 2, ballista: 1 }, scout: true, pullPeons: true, keepQueued: 2, armyReserve: 0,
   },
 };
 
@@ -59,6 +59,15 @@ class StrategicAI extends AIController {
       .filter(p => Math.hypot(p[0] - home[0], p[1] - home[1]) > W * 0.4)
       .sort((a, b) => Math.hypot(b[0] - home[0], b[1] - home[1]) - Math.hypot(a[0] - home[0], a[1] - home[1]));
     this.scoutGoals.push([W >> 1, H >> 1]);
+    // scouting differs from game to game: when, with what, in which order
+    const r = Math.random();
+    this.scoutPlan = r < 0.25 ? { at: 35 + Math.random() * 45, unit: 'peon', name: 'early peasant' }
+      : r < 0.55 ? { at: 90 + Math.random() * 90, unit: 'footman', name: 'footman' }
+      : r < 0.8 ? { at: 180 + Math.random() * 150, unit: 'footman', name: 'late footman' }
+      : { at: 360 + Math.random() * 180, unit: 'footman', name: 'no early scout' }; // the first wave explores
+    const o = Math.random();
+    if (o < 0.3) this.scoutGoals.unshift(this.scoutGoals.pop());                       // the centre first
+    else if (o < 0.55) this.scoutGoals.sort(() => Math.random() - 0.5);                 // any order
     this.started = true;
   }
   onAttacked(victim, from) { this.k.noteAttacker(from); this.underFire = this.world.time; }
@@ -381,11 +390,12 @@ class StrategicAI extends AIController {
     const foundBase = view.enemyBuildings().some(b => b.def.hall);
     const scout = view.units().find(u => this.role(u) === 'scout');
     if (foundBase) { if (scout) this.roles.set(scout.id, 'home'); return; }
-    if (this.world.time < (this.level === 'hard' ? 60 : 120)) return;
+    const plan = this.scoutPlan || { at: 120, unit: 'footman' };
+    if (this.world.time < plan.at) return;
     let s = scout;
-    if (!s) { // the fastest cheap unit: a footman, or a peasant early on
-      s = this.army(view).find(u => u.type === 'footman' && !u.attackTarget && this.role(u) === 'home');
-      if (!s && this.level === 'hard' && view.units('peon').length >= 6) s = view.units('peon').find(p => p.job && p.job.kind === 'gold' && !p.inside && !p.carry);
+    if (!s) { // a footman (or any soldier), or a peasant when the plan says so
+      s = plan.unit === 'footman' ? this.army(view).filter(u => !u.attackTarget && this.role(u) === 'home' && u.type !== 'ballista').sort((a, b) => b.speed - a.speed)[0] : null;
+      if (!s && (plan.unit === 'peon' || this.level === 'hard') && view.units('peon').length >= 4) s = view.units('peon').find(p => p.job && p.job.kind === 'gold' && !p.inside && !p.carry);
       if (!s) return;
       this.roles.set(s.id, 'scout');
     }
@@ -426,7 +436,10 @@ class StrategicAI extends AIController {
       if (k.explored[y * W + x]) continue;
       const d = Math.hypot(x - hx, y - hy); if (d < bd && d <= radius) { bd = d; best = [x, y]; }
     }
-    const want = best && peons.length >= (this.prospectMin ?? (this.level === 'easy' ? 7 : 5)) && this.world.time > (this.prospectMin ? 5 : 60);
+    // no gold mine known near our hall: one peasant goes looking at once, whatever the level
+    const noMine = !view.reachableMines(halls[0]).some(m => view.dist(halls[0], m) < 15);
+    const min = this.prospectMin ?? (noMine ? 1 : this.level === 'easy' ? 7 : 5);
+    const want = best && peons.length >= min && this.world.time > (min === 1 ? 5 : 60);
     if (!want) { if (p) { this.roles.set(p.id, 'home'); p.job = null; } return; }
     if (!p) {
       p = peons.find(u => u.job && u.job.kind === 'wood' && !u.inside && !u.carry) || peons.find(u => u.job && u.job.kind === 'gold' && !u.inside && !u.carry);
